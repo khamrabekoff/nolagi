@@ -9,7 +9,8 @@ function Get-PckitRestorePoints {
     try {
         $points = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object -Property CreationTime -Descending | Select-Object -First $Count)
     } catch { }
-    return $points
+    # Keep even one WMI object in an array. Its Count and numeric index are not array operations.
+    return ,$points
 }
 
 function New-PckitRestorePoint {
@@ -89,7 +90,12 @@ function New-PckitRestorePoint {
         }
     }
 
-    $after = Get-PckitRestorePoints -Count 1
+    # The WMI provider may publish the new sequence number after Checkpoint-Computer returns.
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        if ($attempt) { Start-Sleep -Milliseconds 500 }
+        $after = Get-PckitRestorePoints -Count 1
+        if ($after.Count -and (-not $last -or $after[0].SequenceNumber -ne $last.SequenceNumber)) { break }
+    }
     $createdNow = $false
     if ($after.Count -and (-not $last -or $after[0].SequenceNumber -ne $last.SequenceNumber)) {
         try {
@@ -105,7 +111,7 @@ function New-PckitRestorePoint {
 
     return [pscustomobject]@{
         Status  = if ($createdNow) { 'created' } else { 'throttled' }
-        Message = if ($createdNow) { 'точка восстановления создана' + $(if ($enabledNow) { ' (включил защиту системы на диске ' + $env:SystemDrive + ')' } else { '' }) } else { 'Windows не создал точку' }
+        Message = if ($createdNow) { 'точка восстановления создана' + $(if ($enabledNow) { ' (включил защиту системы на диске ' + $env:SystemDrive + ')' } else { '' }) } else { 'Новая точка пока не видна. Откройте «Защита системы» в Windows, проверьте системный диск и повторите попытку.' }
         EnabledNow = $enabledNow
         Minutes = $recentMinutes
         Last    = if ($after.Count) { $after[0] } else { $last }

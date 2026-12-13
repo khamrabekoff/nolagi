@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.0.0";
+        public const string Version = "2.0.1";
 
         public static ResourceDictionary Theme(bool dark)
         {
@@ -1488,11 +1488,20 @@ namespace Pckit
                 Spin.Visibility = Visibility.Collapsed;
                 Wait.Visibility = Visibility.Collapsed;
                 Title.Margin = new Thickness(0);
-                Title.Text = head;
-                AnimateBar(Bar, 100);
+                bool failed = head.StartsWith("Ошибка: ", StringComparison.Ordinal);
+                Title.Text = failed ? "Ошибка" : head;
                 Counter.Text = "";
-                Step.Text = "Готово";
                 var list = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+                if (failed)
+                {
+                    Step.Visibility = Bar.Visibility = Visibility.Collapsed;
+                    list.Children.Add(new TextBlock { Text = head.Substring("Ошибка: ".Length), TextWrapping = TextWrapping.Wrap, Foreground = Res("Bad") });
+                }
+                else
+                {
+                    AnimateBar(Bar, 100);
+                    Step.Text = "Готово";
+                }
                 foreach (var l in lines)
                 {
                     var g = new Grid { Margin = new Thickness(0, 4, 0, 4) };
@@ -1507,7 +1516,7 @@ namespace Pckit
                     g.Children.Add(ic); g.Children.Add(sp);
                     list.Children.Add(g);
                 }
-                var sv = new ScrollViewer { Content = list, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                var sv = new ScrollViewer { Content = list, MaxHeight = 300, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
                 Body.Children.Add(sv);
                 if (!string.IsNullOrEmpty(note))
                 {
@@ -1528,7 +1537,7 @@ namespace Pckit
             overlay = new Grid { Background = new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0)) };
             var ov = new Overlay { Win = this };
             var body = new StackPanel();
-            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            var head = new DockPanel();
             ov.Spin = Spinner(26);
             head.Children.Add(ov.Spin);
             ov.Title = new TextBlock { Text = title + "…", FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };

@@ -154,6 +154,13 @@ try {
     Invoke-PreviewMethod ShowSettings
     if($application.Resources['Bg'].Color.ToString() -ne '#FF10151D'){throw 'Dark theme'}
     $window.Content.Measure([Windows.Size]::new(900,600))
+    $overlay = Invoke-PreviewMethod ShowOverlay @('Применение')
+    $detail = 'Настройки не применены. Windows не подтвердила точку восстановления. Проверьте защиту системы.'
+    $overlay.Done("Ошибка: $detail", [Collections.Generic.List[Tuple[bool,string,string]]]::new(), $null)
+    $overlay.Body.Measure([Windows.Size]::new(468,600))
+    $errorText = $overlay.Body.Children[4].Content.Children[0]
+    if ($errorText.Text -ne $detail -or $errorText.DesiredSize.Height -lt 28 -or $overlay.Bar.Visibility -ne 'Collapsed') { throw 'Truncated error' }
+    Invoke-PreviewMethod CloseOverlay
     $items=$window.GetType().GetField('items',$flags).GetValue($window)
     if(!$items[1].Check.IsEnabled -or !$items[1].Undoable){throw 'Undo not accessible'}
     foreach($key in @('★ Рекомендации','Частично','Можно откатить')){
