@@ -18,7 +18,8 @@ namespace Pckit
         /// Игры, которые узнаются всегда. Свои игры пользователь добавляет сам.
         public static readonly Dictionary<string, string> BuiltInGames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            { "cs2.exe", "Counter-Strike 2" }, { "dota2.exe", "Dota 2" }
+            { "cs2.exe", "Counter-Strike 2" }, { "dota2.exe", "Dota 2" },
+            { "valorant-win64-shipping.exe", "Valorant" }, { "fortniteclient-win64-shipping.exe", "Fortnite" }
         };
 
         /// Эти процессы Nolagi не трогает никогда и не показывает в списке: они нужны игре, античитам или самой Windows.
@@ -38,9 +39,9 @@ namespace Pckit
         /// Что предлагается по умолчанию. Всё остальное — «не трогать», пока пользователь не выберет сам.
         public static readonly Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            // лаунчеры и облака: качают обновления и синхронизируют файлы прямо во время матча
-            { "epicgameslauncher.exe", Close }, { "eadesktop.exe", Close }, { "upc.exe", Close }, { "battle.net.exe", Close },
-            { "galaxyclient.exe", Close }, { "onedrive.exe", Close },
+            // Закрытие приложений только по явному выбору пользователя.
+            { "epicgameslauncher.exe", Keep }, { "eadesktop.exe", Keep }, { "upc.exe", Keep }, { "battle.net.exe", Keep },
+            { "galaxyclient.exe", Keep }, { "onedrive.exe", Keep },
             // браузеры и торренты: остаются открытыми, но уступают процессор игре
             { "chrome.exe", Low }, { "msedge.exe", Low }, { "firefox.exe", Low }, { "browser.exe", Low }, { "opera.exe", Low },
             { "qbittorrent.exe", Low }, { "utorrent.exe", Low },
@@ -62,12 +63,22 @@ namespace Pckit
     {
         public HashSet<string> Games = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Rules = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, Dictionary<string, string>> Profiles = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         public bool MemClean;
+
+        public string RuleFor(string game, string exe)
+        {
+            if (Games.Contains(exe) || GameRules.Locked.Contains(exe)) return GameRules.Keep;
+            Dictionary<string, string> overrides;
+            string rule;
+            if (!string.IsNullOrEmpty(game) && Profiles.TryGetValue(game, out overrides) && overrides.TryGetValue(exe, out rule))
+                return rule;
+            return GameRules.Get(Rules, exe);
+        }
     }
 
     public class GameModeEngine
     {
-        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
 
         readonly object sync = new object();
         static readonly int MySession = Process.GetCurrentProcess().SessionId;
@@ -75,6 +86,7 @@ namespace Pckit
 
         public string Game;        // exe игры, которая сейчас идёт (null — игры нет)
         int gamePid;
+        GameModeConfig activeConfig;
         DateTime since;
         readonly List<string> closedNames = new List<string>();
         readonly List<string> refusedNames = new List<string>();   // спросили «Сохранить?» — не трогаем
@@ -108,9 +120,9 @@ namespace Pckit
                     {
                         Process g = all.FirstOrDefault(p => p.Id == gamePid);
                         if (g == null || !string.Equals(ExeName(g), Game, StringComparison.OrdinalIgnoreCase)) { EndLocked(true); return; }
-                        LowerAll(all, c);      // браузер, открытый посреди матча, тоже уступает игре
+                        LowerAll(all, activeConfig);      // браузер, открытый посреди матча, тоже уступает игре
                         if (lowered.Count != savedLowered) SavePending();
-                        if (c.MemClean && MemPurge.Suits) MaybePurge();
+                        if (activeConfig.MemClean && MemPurge.Suits) MaybePurge();
                         Status = Describe();
                     }
                 }
@@ -126,6 +138,7 @@ namespace Pckit
 
         void Begin(Process game, string exe, Process[] all, GameModeConfig c)
         {
+            activeConfig = c;
             Game = exe; gamePid = game.Id; since = DateTime.Now;
             closedNames.Clear(); refusedNames.Clear(); restart.Clear(); lowered.Clear(); purges = 0;
             CloseApps(all, c);
@@ -195,7 +208,7 @@ namespace Pckit
             if (restartApps) foreach (var cmd in restart) Unelevated.Start(cmd);
             restart.Clear();
             DropPending(); savedLowered = -1;
-            Game = null; gamePid = 0;
+            Game = null; gamePid = 0; activeConfig = null;
             Status = "Ждёт запуска игры.";
         }
 
@@ -205,7 +218,7 @@ namespace Pckit
             if (!GameRules.BuiltInGames.TryGetValue(Game, out name)) name = Path.GetFileNameWithoutExtension(Game);
             var parts = new List<string>();
             if (closedNames.Count > 0) parts.Add("закрыто: " + string.Join(", ", closedNames));
-            if (refusedNames.Count > 0) parts.Add("не закрыто, ждёт ответа в своём окне: " + string.Join(", ", refusedNames));
+            if (refusedNames.Count > 0) parts.Add("остались открыты: " + string.Join(", ", refusedNames));
             if (lowered.Count > 0) parts.Add("понижен приоритет у " + lowered.Count + " " + Plural(lowered.Count, "процесса", "процессов", "процессов"));
             if (purges > 0) parts.Add("память очищена " + purges + " " + Plural(purges, "раз", "раза", "раз"));
             int min = (int)(DateTime.Now - since).TotalMinutes;
@@ -225,7 +238,7 @@ namespace Pckit
         {
             var groups = all.Where(p => p.Id != gamePid && p.Id != MyPid && SessionOf(p) == MySession)
                             .Select(p => new { P = p, Exe = ExeName(p) })
-                            .Where(x => x.Exe != null && !GameRules.Locked.Contains(x.Exe) && !c.Games.Contains(x.Exe) && GameRules.Get(c.Rules, x.Exe) == GameRules.Close)
+                            .Where(x => x.Exe != null && !GameRules.Locked.Contains(x.Exe) && !c.Games.Contains(x.Exe) && c.RuleFor(Game, x.Exe) == GameRules.Close)
                             .GroupBy(x => x.Exe, StringComparer.OrdinalIgnoreCase);
             foreach (var grp in groups)
             {
@@ -235,27 +248,27 @@ namespace Pckit
                 string cmd = ProcInfo.CommandLine(first.Id);
                 if (string.IsNullOrEmpty(cmd)) { string path = ProcInfo.ImagePath(first.Id); if (path != null) cmd = "\"" + path + "\""; }
                 string label = ProcInfo.Describe(ProcInfo.ImagePath(first.Id), grp.Key);
-                // сначала просим закрыться по-хорошему; силой — только то, у чего не осталось видимого окна
-                // (лаунчер ушёл в трей). Если программа показывает окно — например, «Сохранить изменения?», — не трогаем.
+                if (string.IsNullOrWhiteSpace(cmd)) { refusedNames.Add(label); continue; }
+                // A hidden window may still hold unsaved data. Never force termination.
                 bool asked = false;
-                foreach (var p in procs) { try { if (p.MainWindowHandle != IntPtr.Zero) { p.CloseMainWindow(); asked = true; } } catch { } }
-                var deadline = DateTime.Now.AddSeconds(asked ? 5 : 0);
-                var alive = new List<Process>();
+                foreach (var p in procs)
+                {
+                    try { if (p.MainWindowHandle != IntPtr.Zero && p.CloseMainWindow()) asked = true; }
+                    catch { }
+                }
+                if (!asked) { refusedNames.Add(label); continue; }
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                bool closed = true;
                 foreach (var p in procs)
                 {
                     try
                     {
-                        int left = (int)Math.Max(0, (deadline - DateTime.Now).TotalMilliseconds);
-                        if (!p.WaitForExit(left)) alive.Add(p);
+                        int left = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
+                        if (!p.WaitForExit(left)) closed = false;
                     }
-                    catch { }
+                    catch { closed = false; }
                 }
-                // решаем за всю программу сразу: убить помощников, пока главное окно спрашивает «Сохранить?», — значит сломать её
-                bool refused = alive.Any(p => { try { p.Refresh(); IntPtr w = p.MainWindowHandle; return w != IntPtr.Zero && IsWindowVisible(w); } catch { return false; } });
-                if (refused) { refusedNames.Add(label); continue; }
-                bool closed = alive.Count < procs.Count;
-                foreach (var p in alive) { try { p.Kill(); closed = true; } catch { } }
-                if (!closed) continue;
+                if (!closed) { refusedNames.Add(label); continue; }
                 closedNames.Add(label);
                 if (cmd != null && !restart.Contains(cmd)) restart.Add(cmd);
             }
@@ -267,7 +280,7 @@ namespace Pckit
             {
                 if (p.Id == gamePid || p.Id == MyPid || lowered.ContainsKey(p.Id)) continue;
                 string exe = ExeName(p);
-                if (exe == null || GameRules.Locked.Contains(exe) || c.Games.Contains(exe) || GameRules.Get(c.Rules, exe) != GameRules.Low) continue;
+                if (exe == null || GameRules.Locked.Contains(exe) || c.Games.Contains(exe) || c.RuleFor(Game, exe) != GameRules.Low) continue;
                 if (SessionOf(p) != MySession) continue;
                 try
                 {

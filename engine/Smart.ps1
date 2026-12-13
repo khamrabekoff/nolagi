@@ -4,8 +4,8 @@
 # В actions.json у действия могут быть поля:
 #   "requires": { условия }                — без них действие не применяется вообще (например, только NVIDIA)
 #   "skipIf":   { условия }, "skipWhy": "" — подходит, но этому ПК не рекомендуем
-#   "boostIf":  { условия }, "boostWhy": "" — рекомендуем этому ПК, даже если эффект в общем случае низкий
-# Условия: gpu ("nvidia"/"amd"/"intel" или список), laptop, hybridGpu, ssd, cs2, dota, hags (true/false),
+#   "boostIf":  { условия }, "boostWhy": "" — рекомендуем только при выполнении условий
+# Условия: gpu ("nvidia"/"amd"/"intel" или список), laptop, hybridGpu, multiGpu, ssd, cs2, dota, hags (true/false),
 #          ramGbMin, ramGbMax, cpuCoresMax (числа). Все условия в объекте должны выполниться.
 
 function Test-PckitHwCondition {
@@ -17,14 +17,15 @@ function Test-PckitHwCondition {
             'gpu'         { if (@($v | ForEach-Object { [string]$_ }) -notcontains [string]$Hw.GpuVendor) { return $false } }
             'laptop'      { if ([bool]$Hw.Laptop -ne [bool]$v) { return $false } }
             'hybridGpu'   { if ([bool]$Hw.HybridGpu -ne [bool]$v) { return $false } }
+            'multiGpu'    { if ([bool]($Hw.HybridGpu -or @($Hw.GpuList | Where-Object { $_ }).Count -ge 2) -ne [bool]$v) { return $false } }
             'ssd'         { if ($null -eq $Hw.SystemSsd -or [bool]$Hw.SystemSsd -ne [bool]$v) { return $false } }
             'cs2'         { if ([bool]$Hw.Cs2Path -ne [bool]$v) { return $false } }
             'dota'        { if ([bool]$Hw.DotaPath -ne [bool]$v) { return $false } }
             'hags'        { if ($null -eq $Hw.Hags -or [bool]$Hw.Hags -ne [bool]$v) { return $false } }
             'ramGbMin'    { if ([double]$Hw.RamGb -lt [double]$v) { return $false } }
-            'ramGbMax'    { if ([double]$Hw.RamGb -gt [double]$v) { return $false } }
-            'cpuCoresMax' { if ([int]$Hw.CpuCores -gt [int]$v) { return $false } }
-            default       { }
+            'ramGbMax'    { if ([double]$Hw.RamGb -le 0 -or [double]$Hw.RamGb -gt [double]$v) { return $false } }
+            'cpuCoresMax' { if ([int]$Hw.CpuCores -le 0 -or [int]$Hw.CpuCores -gt [int]$v) { return $false } }
+            default       { return $false }
         }
     }
     return $true
@@ -43,6 +44,8 @@ function Get-PckitRequiresText {
             'cs2'       { if ($p.Value) { [void]$parts.Add('CS2 не найдена в библиотеках Steam') } }
             'dota'      { if ($p.Value) { [void]$parts.Add('Dota 2 не найдена в библиотеках Steam') } }
             'hybridGpu' { if ($p.Value) { [void]$parts.Add('нужно для ноутбуков с двумя видеокартами') } }
+            'multiGpu'  { if ($p.Value) { [void]$parts.Add('Windows должна видеть хотя бы две видеокарты') } }
+            'ramGbMax'  { [void]$parts.Add(('нужно до {0} ГБ определённой оперативной памяти' -f $p.Value)) }
             'laptop'    { [void]$parts.Add($(if ($p.Value) { 'только для ноутбуков' } else { 'не для ноутбуков' })) }
             'ssd'       { [void]$parts.Add($(if ($p.Value) { 'только если Windows на SSD' } else { 'только если Windows на HDD' })) }
             default     { }
@@ -57,26 +60,22 @@ function Get-PckitSmartAdvice {
     param($Action, $Hw)
 
     if ($Action.myth) { return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = 'миф: не применяется' } }
-    if ($Action.minBuild -and [Environment]::OSVersion.Version.Build -lt [int]$Action.minBuild) {
+    if (-not (Test-PckitActionSupported -Action $Action)) {
         return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = 'не для этой версии Windows' }
     }
     if ($Action.requires -and -not (Test-PckitHwCondition -Cond $Action.requires -Hw $Hw)) {
         return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = (Get-PckitRequiresText -Cond $Action.requires -Hw $Hw) }
     }
 
-    $rec = (-not $Action.expert) -and ([string]$Action.effectLevel -in 'высокий', 'средний')
-    $reason = if ($rec) { 'подходит вашему ПК' } else { 'по желанию' }
-    if ($Action.expert) { $reason = 'экспертная настройка — по желанию' }
-    if ($Action.danger) { $rec = $false; $reason = 'на свой страх и риск — для тестов' }
-
-    if ($Action.boostIf -and (Test-PckitHwCondition -Cond $Action.boostIf -Hw $Hw)) {
-        $rec = $true
-        $reason = if ($Action.boostWhy) { [string]$Action.boostWhy } else { 'особенно полезно вашему ПК' }
-    }
     if ($Action.skipIf -and (Test-PckitHwCondition -Cond $Action.skipIf -Hw $Hw)) {
-        $rec = $false
         $reason = if ($Action.skipWhy) { [string]$Action.skipWhy } else { 'вашему ПК не рекомендуется' }
+        return [pscustomobject]@{ Applicable = $true; Recommended = $false; Reason = $reason }
     }
+    if ($Action.danger -or $Action.expert -or [string]$Action.risk -ne 'low') {
+        return [pscustomobject]@{ Applicable = $true; Recommended = $false; Reason = 'требует ручного выбора' }
+    }
+    $rec = [bool]($Action.boostIf -and (Test-PckitHwCondition -Cond $Action.boostIf -Hw $Hw))
+    $reason = if ($rec -and $Action.boostWhy) { [string]$Action.boostWhy } elseif ($rec) { 'подходит вашему ПК' } else { 'по желанию' }
     return [pscustomobject]@{ Applicable = $true; Recommended = $rec; Reason = $reason }
 }
 
@@ -124,23 +123,21 @@ function Get-PckitSmartVerdict {
     $suggestUndo = $false
     $fpsKnown = $false
 
-    if ($FpsBefore -and $FpsAfter -and [double]$FpsBefore.AvgFps -gt 0 -and [double]$FpsBefore.Low1Fps -gt 0) {
+    if ($FpsBefore -and $FpsAfter -and [double]$FpsAfter.AvgFps -gt 0 -and [double]$FpsAfter.Low1Fps -gt 0 -and [double]$FpsBefore.AvgFps -gt 0 -and [double]$FpsBefore.Low1Fps -gt 0) {
         $fpsKnown = $true
         $avg = ([double]$FpsAfter.AvgFps - [double]$FpsBefore.AvgFps) / [double]$FpsBefore.AvgFps * 100
         $low = ([double]$FpsAfter.Low1Fps - [double]$FpsBefore.Low1Fps) / [double]$FpsBefore.Low1Fps * 100
-        # 3% — типичный разброс одинаковых прогонов одной сцены
+        # Ориентировочные пороги, не оценка статистической значимости.
         $fmt = { param($x) if ($x -ge 0) { '+{0:N1}%' -f $x } else { '−{0:N1}%' -f [math]::Abs($x) } }
-        if ($avg -gt 3 -or $low -gt 3) {
-            $score += 2
-            [void]$lines.Add(('FPS вырос: средний {0}, 1% low {1}.' -f (& $fmt $avg), (& $fmt $low)))
-        }
-        if ($avg -lt -3 -or $low -lt -5) {
+        [void]$lines.Add(('Средний FPS {0}, 1% low {1}.' -f (& $fmt $avg), (& $fmt $low)))
+        if ($avg -le -3 -or $low -le -5) {
             $score -= 3
             $suggestUndo = $true
-            [void]$lines.Add(('FPS упал: средний {0}, 1% low {1}. Скорее всего, мешает одна из новых настроек.' -f (& $fmt $avg), (& $fmt $low)))
-        }
-        if ($avg -ge -3 -and $avg -le 3 -and $low -ge -3 -and $low -le 3) {
-            [void]$lines.Add('FPS без заметной разницы (в пределах ±3% — это шум между прогонами).')
+            [void]$lines.Add('Один из показателей снизился. Повторите тот же маршрут и проверьте результат после отката.')
+        } elseif ($avg -ge 3 -or $low -ge 5) {
+            $score += 2
+        } else {
+            [void]$lines.Add('Разница меньше ориентировочных порогов 3% для среднего FPS и 5% для 1% low.')
         }
     }
 
@@ -159,12 +156,12 @@ function Get-PckitSmartVerdict {
     }
 
     $level = 'neutral'
-    if ($score -ge 2) { $level = 'good' } elseif ($score -le -2 -or $suggestUndo) { $level = 'bad' }
+    if ($suggestUndo -or $score -le -2) { $level = 'bad' } elseif ($score -ge 2) { $level = 'good' }
 
     $head = switch ($level) {
-        'good'    { 'Помогло: компьютер стал работать лучше.' }
-        'bad'     { 'Не помогло: после изменений стало хуже.' }
-        default   { 'Заметной разницы нет — значит, узкого места там и не было.' }
+        'good'    { 'Есть улучшения в замерах. Повторите проверку.' }
+        'bad'     { 'Есть ухудшения. Проверьте их в тех же условиях.' }
+        default   { 'Явного преимущества пока не видно.' }
     }
     if (-not $fpsKnown) { [void]$lines.Add('Для честной оценки в игре сделайте замер FPS «до» и «после» на одной и той же сцене.') }
 

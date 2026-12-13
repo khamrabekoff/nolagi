@@ -187,14 +187,13 @@ function Get-PckitStartupTasks {
 function Set-PckitStartupTaskEnabled {
     param($Entry, [bool]$Enabled, $Journal)
     try {
-        if ($Enabled) {
-            Enable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null
-            $undo = 'schtasks /Change /TN "{0}" /DISABLE' -f $Entry.FullPath
-        } else {
-            Disable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null
-            $undo = 'schtasks /Change /TN "{0}" /ENABLE' -f $Entry.FullPath
+        if ($Journal) {
+            $verb = if ($Enabled) { '/DISABLE' } else { '/ENABLE' }
+            $undo = 'schtasks /Change /TN "{0}" {1}' -f $Entry.FullPath, $verb
+            Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('задача {0}' -f $Entry.TaskName)
         }
-        if ($Journal) { Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('задача {0}' -f $Entry.TaskName) }
+        if ($Enabled) { Enable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null }
+        else { Disable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null }
         return [pscustomobject]@{ Status = 'ok'; Message = '' }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message }

@@ -32,6 +32,7 @@ function Get-PckitDiagTweaks {
     # что сейчас реально включено (проверка по Windows), что из этого сделал Nolagi и что застряло в журнале
     param($Actions)
     $journal = Read-PckitJournal
+    $PckitReadInventory = New-PckitReadInventory $Actions
     $byAct = @{}
     $orphan = 0
     foreach ($k in $script:PckitJournalKinds) {

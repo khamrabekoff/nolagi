@@ -53,7 +53,11 @@ function global:powercfg {
             return @(('AC: 0x{0:x8}' -f $ac), ('DC: 0x{0:x8}' -f $dc))
         }
         '/setacvalueindex' { $global:PC.Values[('{0}|{1}|{2}|ac' -f $a[1], $a[2], $a[3])] = [int]$a[4]; return }
-        '/setdcvalueindex' { $global:PC.Values[('{0}|{1}|{2}|dc' -f $a[1], $a[2], $a[3])] = [int]$a[4]; return }
+        '/setdcvalueindex' {
+            if ($global:PC.FailNextDc) { $global:PC.FailNextDc = $false; $global:LASTEXITCODE = 1; return }
+            $global:PC.Values[('{0}|{1}|{2}|dc' -f $a[1], $a[2], $a[3])] = [int]$a[4]
+            return
+        }
     }
 }
 function global:cmd {
@@ -83,11 +87,74 @@ try {
     # ---------- 1. «Ускорить» -> «Вернуть как было»: схема питания возвращается ----------
     $actions = @(Get-PckitActions -Directory (Join-Path $root 'data') | Where-Object { $_.id -in 'power.plan', 'usb.suspend.off' })
     Assert-That 'в данных есть power.plan и usb.suspend.off' ($actions.Count -eq 2)
+    $plan = $actions | Where-Object id -eq 'power.plan'
+    $global:PC.Active = 'a1841308-3541-4fab-bc81-f71556f20b4a'
+    Assert-That 'экономия энергии не считается схемой производительности' ((Test-PckitActionState $plan).Status -eq 'notApplied')
+    $global:PC.Active = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+    $state = Test-PckitActionState $plan
+    Assert-That 'запасная схема определяется как высокая производительность' ($state.Status -eq 'applied' -and $state.Checks[0].Detail -eq 'Высокая производительность')
+    $global:PC.Active = $BAL
     $null = Invoke-PckitActions -Actions $actions -Run
     Assert-That 'после применения — максимальная схема' ($global:PC.Active -eq $ULT)
     $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run
     Assert-That 'откат вернул сбалансированную схему' ($r.Failed -eq 0 -and $global:PC.Active -eq $BAL) $global:PC.Active
     Assert-That 'откат вернул настройку USB' ($global:PC.Values[('{0}|2a737441-1930-4402-8d77-b2bebba308a3|48e6b7a6-50f5-4782-a5d4-53bb8f07e226|ac' -f $ULT)] -eq 1)
+
+    # Сбой записи не меняет схему и сохраняет старый журнал.
+    $journalFile = Join-Path $tmp 'undo.json'
+    $oldJson = [IO.File]::ReadAllText($journalFile)
+    foreach ($invalid in @('{', '{}', 'null', '{"commands":"bad"}')) {
+        [IO.File]::WriteAllText($journalFile, $invalid)
+        $blocked = $false
+        try { $null = Invoke-PckitActions -Actions @($plan) -Run } catch { $blocked = $true }
+        Assert-That "нечитаемый журнал блокирует запись: $invalid" ($blocked -and [IO.File]::ReadAllText($journalFile) -ceq $invalid -and $global:PC.Active -eq $BAL)
+    }
+    [IO.File]::WriteAllText($journalFile, $oldJson)
+    $locked = [IO.File]::Open($journalFile, 'Open', 'ReadWrite', 'None')
+    $blocked = $false
+    try { $null = Read-PckitJournal } catch { $blocked = $true } finally { $locked.Dispose() }
+    Assert-That 'блокировка файла не сбрасывает историю' ($blocked -and [IO.File]::ReadAllText($journalFile) -ceq $oldJson)
+    $missing = New-PckitJournal
+    foreach ($n in 1,2) { Add-PckitFileTracked -Journal $missing -Target (Join-Path $tmp 'target') -BackupPath (Join-Path $tmp "missing$n") }
+    Add-PckitRegKeyTracked -Journal $missing -Key 'test' -BackupFile (Join-Path $tmp 'missing.reg')
+    $retry = Restore-PckitJournal -Journal $missing -Run
+    $left = Read-PckitJournal
+    Assert-That 'недостающие копии сохраняются для повтора в исходном порядке' ($retry.Failed -eq 3 -and $left.files.Count -eq 2 -and $left.files[0].backup -like '*missing1' -and $left.regkeys.Count -eq 1)
+    [IO.File]::WriteAllText($journalFile, $oldJson)
+    $chain = New-PckitJournal
+    foreach ($i in 0..2) {
+        [void]$chain.registry.Add([pscustomobject]@{act=@('A','A','B')[$i]; path='mock'; name='demo'; at='same'; existed=$true; type='DWord'; value=$i})
+    }
+    $null = Restore-PckitJournal -Journal $chain -Run -ActionId A
+    $left = Read-PckitJournal
+    Assert-That 'повторные изменения передают исходное значение' ($left.registry.Count -eq 1 -and $left.registry[0].value -eq 0)
+    $fileJournal = New-PckitJournal
+    $dest = Join-Path $tmp 'current.txt'
+    $src = Join-Path $tmp 'old.txt'
+    [IO.File]::WriteAllText($dest,'current')
+    [IO.File]::WriteAllText($src,'old')
+    Add-PckitFileTracked -Journal $fileJournal -Target $dest -BackupPath $src
+    $restored = Restore-PckitJournal -Journal $fileJournal -Run
+    $savedFile = Get-ChildItem -LiteralPath $tmp -Filter 'current.txt.nolagi-*'
+    Assert-That 'откат сохраняет изменённый файл' ($restored.Failed -eq 0 -and [IO.File]::ReadAllText($dest) -eq 'old' -and [IO.File]::ReadAllText($savedFile.FullName) -eq 'current')
+    [IO.File]::WriteAllText($journalFile, $oldJson)
+    $saveJournal = ${function:Save-PckitJournal}
+    try {
+        function Save-PckitJournal { throw 'симуляция отказа записи' }
+        $r = Invoke-PckitActions -Actions @($plan) -Run
+        Assert-That 'без записи отката схема питания не меняется' ($r.Failed -eq 1 -and $global:PC.Active -eq $BAL)
+        Assert-That 'старый журнал остался цел' ([IO.File]::ReadAllText($journalFile) -ceq $oldJson)
+    } finally { Set-Item -LiteralPath Function:\Save-PckitJournal -Value $saveJournal }
+
+    # При сбое записи DC значение AC уже поменялось и должно откатываться отдельно.
+    $usb = $actions | Where-Object id -eq 'usb.suspend.off'
+    $step = $usb.steps[0]
+    $keyAc = '{0}|{1}|{2}|ac' -f $BAL, $step.subgroup, $step.setting
+    $global:PC.FailNextDc = $true
+    $r = Invoke-PckitActions -Actions @($usb) -Run
+    Assert-That 'частичное применение USB оставило запись с ID настройки' ($r.Failed -eq 1 -and $global:PC.Values[$keyAc] -eq $step.value -and (Read-PckitJournal).commands[0].act -eq $usb.id)
+    $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run -ActionId $usb.id
+    Assert-That 'после сбоя DC откат вернул исходное AC' ($r.Failed -eq 0 -and $global:PC.Values[$keyAc] -eq 1)
 
     # дважды «Ускорить» (вторая партия), затем полный откат
     $global:PC.Active = $BAL; $global:PC.Values = @{}

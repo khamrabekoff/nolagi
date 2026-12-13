@@ -26,7 +26,8 @@ namespace Pckit
             try { fpsStatus = await Bridge.Run("fps-status", null, null); }
             catch (Exception ex)
             {
-                if (FpsPageOpen) SetPage(PageFrame("Замер FPS", "Ошибка: " + ex.Message, new Grid()));
+                fpsError = "Не удалось загрузить бенчмарк CS2. " + ex.Message;
+                if (FpsPageOpen) RenderFpsIdle();
                 return;
             }
             // результат бенчмарка мог появиться, пока вкладка была закрыта
@@ -66,6 +67,7 @@ namespace Pckit
                 fpsError = null;
             }
             AddAnyGameCards(sp);
+            AddAnyHistory(sp);
             if (fpsResult != null) sp.Children.Add(ResultCard(fpsResult));
 
             if (bench != null && J.B(bench, "cs2")) sp.Children.Add(BenchCard(bench));
@@ -79,7 +81,6 @@ namespace Pckit
 
             var hist = J.A(fpsStatus, "history");
             if (hist.Count > 0) sp.Children.Add(HistoryCard(hist));
-            AddAnyHistory(sp);
             SetPage(PageFrame("Замер FPS", "Средний FPS и 1% low в любой игре — чтобы видеть, помогли ли настройки.", Scroll(sp)));
         }
 
@@ -181,7 +182,7 @@ namespace Pckit
             if (before.HasValue && before.Value > 0)
             {
                 double pct = (value - before.Value) / before.Value * 100;
-                string sign = pct >= 0 ? "▲ +" : "▼ ";
+                string sign = Math.Abs(pct) < 0.05 ? "" : pct >= 0 ? "▲ +" : "▼ ";
                 var d = new TextBlock
                 {
                     Text = sign + pct.ToString("0.#", CultureInfo.InvariantCulture) + "%",

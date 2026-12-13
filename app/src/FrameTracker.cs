@@ -22,6 +22,12 @@ namespace Pckit
         public DateTime At;
         public double Seconds, Avg, Low1, Low01, MaxFrameMs;
         public int Frames;
+        public int LongIntervals;
+        public long FirstTick, LastTick;
+        public string LoadSummary = "";
+        public bool Interrupted, Baseline;
+        public string[] Settings;
+        public string Source = "", Scene = "";
         public double[] PerSecond = new double[0];   // средний FPS по секундам (для графика)
     }
 
@@ -37,7 +43,7 @@ namespace Pckit
         static readonly Guid DxgKrnlProvider = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
 
         const uint EVENT_TRACE_REAL_TIME_MODE = 0x100, EVENT_TRACE_CONTROL_STOP = 1, EVENT_CONTROL_CODE_ENABLE_PROVIDER = 1;
-        const uint PROCESS_TRACE_MODE_REAL_TIME = 0x100, PROCESS_TRACE_MODE_EVENT_RECORD = 0x10000000, WNODE_FLAG_TRACED_GUID = 0x20000;
+        const uint PROCESS_TRACE_MODE_RAW_TIMESTAMP = 0x1000, PROCESS_TRACE_MODE_REAL_TIME = 0x100, PROCESS_TRACE_MODE_EVENT_RECORD = 0x10000000, WNODE_FLAG_TRACED_GUID = 0x20000;
         const ulong INVALID_TRACE_HANDLE = ulong.MaxValue;
 
         // ---------------------------------------------------------------- Win32
@@ -166,7 +172,26 @@ namespace Pckit
         string targetName = "";
         readonly uint selfPid = (uint)Process.GetCurrentProcess().Id;
         volatile bool running, recording;
-        DateTime recStarted;
+        long recStarted;
+        // ETW delivers events in batches. Match each timestamp to the foreground window at that time.
+        readonly List<KeyValuePair<long, uint>> focus = new List<KeyValuePair<long, uint>>();
+        void TrackFocus(uint pid, string name)
+        {
+            lock (sync)
+            {
+                if (!recording) return;
+                if (pid != 0) recNames[pid] = name;
+                if (focus.Count == 0 || focus[focus.Count - 1].Value != pid)
+                    focus.Add(new KeyValuePair<long, uint>(Stopwatch.GetTimestamp(), pid));
+            }
+        }
+
+        bool WasForeground(uint pid, long tick)
+        {
+            for (int i = focus.Count - 1; i >= 0; i--)
+                if (tick >= focus[i].Key) return focus[i].Value == pid;
+            return false;
+        }
 
         ulong session, trace = INVALID_TRACE_HANDLE;
         Thread thread;
@@ -175,7 +200,7 @@ namespace Pckit
 
         public bool Running { get { return running; } }
         public bool Recording { get { return recording; } }
-        public TimeSpan RecordedFor { get { return recording ? DateTime.Now - recStarted : TimeSpan.Zero; } }
+        public TimeSpan RecordedFor { get { return recording ? TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - recStarted) / (double)Stopwatch.Frequency) : TimeSpan.Zero; } }
         public string LastError = "";
         /// Окно игры, за которой следим (для оверлея: на каком мониторе её показывать).
         public IntPtr TargetWindow = IntPtr.Zero;
@@ -212,7 +237,8 @@ namespace Pckit
                 var lf = new EVENT_TRACE_LOGFILEW
                 {
                     LoggerName = Marshal.StringToHGlobalUni(SessionName),
-                    ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD,
+                    // ClientContext=1 uses QPC. No conversion to FILETIME before comparison with Stopwatch.
+                    ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP,
                     EventRecordCallback = Marshal.GetFunctionPointerForDelegate(keep)
                 };
                 logBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(EVENT_TRACE_LOGFILEW)));
@@ -288,7 +314,7 @@ namespace Pckit
                     }
                     ring.Push(tick);
                 }
-                if (isRec)
+                if (isRec && recording && tick >= recStarted && WasForeground(pid, tick))
                 {
                     List<long> l;
                     if (!rec.TryGetValue(key, out l)) { if (rec.Count >= 64) return; l = new List<long>(4096); rec[key] = l; }
@@ -303,18 +329,18 @@ namespace Pckit
             try
             {
                 var hwnd = GetForegroundWindow();
-                if (hwnd == IntPtr.Zero) return;
+                if (hwnd == IntPtr.Zero) { TrackFocus(0, ""); return; }
                 uint pid;
                 GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == 0 || pid == selfPid) return;
+                if (pid == 0 || pid == selfPid) { TrackFocus(0, ""); return; }
                 string name;
-                try { using (var p = Process.GetProcessById((int)pid)) name = p.ProcessName; } catch { return; }
+                try { using (var p = Process.GetProcessById((int)pid)) name = p.ProcessName; } catch { TrackFocus(0, ""); return; }
                 if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase) || name.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) || name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)) return;
+                    || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) || name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)) { TrackFocus(0, ""); return; }
+                TrackFocus(pid, name);
                 TargetWindow = hwnd;
                 lock (sync)
                 {
-                    if (recording && !recNames.ContainsKey(pid)) recNames[pid] = name;
                     if (pid == targetPid) return;
                     targetPid = pid; targetName = name;
                     live.Clear();
@@ -365,9 +391,12 @@ namespace Pckit
         // ---------------------------------------------------------------- запись замера
         public void BeginRecording()
         {
-            lock (sync) { rec.Clear(); recNames.Clear(); }
-            recStarted = DateTime.Now;
-            recording = true;
+            lock (sync)
+            {
+                rec.Clear(); recNames.Clear(); focus.Clear();
+                recStarted = Stopwatch.GetTimestamp();
+                recording = true;
+            }
             FollowForeground();
         }
 
@@ -376,25 +405,29 @@ namespace Pckit
         {
             if (!recording) return null;
             recording = false;
-            List<long> best = null; uint bestPid = 0;
+            List<long> best = null; uint bestPid = 0; int kind = 0;
             lock (sync)
             {
                 var pidsWithPrimary = new HashSet<uint>(rec.Where(kv => kv.Key.Kind != 3 && kv.Value.Count > 100).Select(kv => kv.Key.Pid));
                 foreach (var kv in rec)
                 {
                     if (kv.Key.Kind == 3 && pidsWithPrimary.Contains(kv.Key.Pid)) continue;
-                    if (best == null || kv.Value.Count > best.Count) { best = kv.Value; bestPid = kv.Key.Pid; }
+                    if (best == null || kv.Value.Count > best.Count) { best = kv.Value; bestPid = kv.Key.Pid; kind = kv.Key.Kind; }
                 }
                 if (best != null) best = new List<long>(best);
                 string n;
                 var run0 = new FpsRun { Game = bestPid != 0 && recNames.TryGetValue(bestPid, out n) ? n : "" };
-                rec.Clear(); recNames.Clear();
+                bool interrupted = focus.Count(x => x.Value == bestPid) > 1 || (best != null && best.Count >= RecordCap)
+                    || rec.Any(kv => kv.Key.Pid != bestPid && kv.Value.Count >= 30);
+                rec.Clear(); recNames.Clear(); focus.Clear();
                 if (best == null || best.Count < 30) return run0;
                 var arr = best.ToArray();
                 Array.Sort(arr);
                 var s = Stats(arr);
                 if (s == null) return run0;
                 s.Game = run0.Game;
+                s.Interrupted = interrupted;
+                s.Source = kind == 1 ? "DXGI" : kind == 2 ? "D3D9" : "DxgKrnl";
                 return s;
             }
         }
@@ -403,6 +436,7 @@ namespace Pckit
         static FpsRun Stats(long[] t)
         {
             double f = Stopwatch.Frequency, toMs = 1000.0 / f;
+            if (t == null || t.Length < 2) return null;
             var ticks = new List<long>(t.Length) { t[0] };
             for (int i = 1; i < t.Length; i++) if ((t[i] - ticks[ticks.Count - 1]) * toMs >= 0.2) ticks.Add(t[i]);   // дубли одного кадра
             if (ticks.Count < 2) return null;
@@ -417,7 +451,7 @@ namespace Pckit
             {
                 var per = new double[secs];
                 var cnt = new int[secs];
-                for (int i = 1; i <= n; i++) { int b = (int)((ticks[i] - ticks[0]) * toMs / 1000); if (b < secs) cnt[b]++; }
+                for (int i = 0; i < n; i++) { int b = (int)((ticks[i] - ticks[0]) / Stopwatch.Frequency); if (b < secs) cnt[b]++; }
                 for (int i = 0; i < secs; i++) per[i] = cnt[i];
                 run.PerSecond = per;
             }
@@ -428,6 +462,8 @@ namespace Pckit
             run.Low1 = p99 > 0 ? Math.Min(run.Avg, 1000 / p99) : run.Avg;
             run.Low01 = p999 > 0 ? Math.Min(run.Avg, 1000 / p999) : run.Avg;
             run.MaxFrameMs = sorted[n - 1];
+            run.FirstTick = ticks[0]; run.LastTick = ticks[n];
+            run.LongIntervals = ms.Count(x => x >= 50);
             return run;
         }
 

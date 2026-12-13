@@ -41,7 +41,7 @@ function New-PckitRestorePoint {
         }
     }
 
-    if ($recentMinutes -ne $null -and $recentMinutes -lt 60) {
+    if ($recentMinutes -ne $null -and $recentMinutes -ge 0 -and $recentMinutes -lt 60) {
         return [pscustomobject]@{
             Status  = 'exists'
             Message = ('свежая точка уже есть ({0:N0} мин назад): {1}' -f $recentMinutes, $last.Description)
@@ -91,12 +91,15 @@ function New-PckitRestorePoint {
 
     $after = Get-PckitRestorePoints -Count 1
     $createdNow = $false
-    if ($after.Count) {
+    if ($after.Count -and (-not $last -or $after[0].SequenceNumber -ne $last.SequenceNumber)) {
         try {
             $created = [System.Management.ManagementDateTimeConverter]::ToDateTime([string]$after[0].CreationTime)
-            $createdNow = (((Get-Date) - $created).TotalMinutes -lt 5)
         } catch {
-            try { $createdNow = (((Get-Date) - [datetime]$after[0].CreationTime).TotalMinutes -lt 5) } catch { }
+            try { $created = [datetime]$after[0].CreationTime } catch { $created = $null }
+        }
+        if ($created) {
+            $age = ((Get-Date) - $created).TotalMinutes
+            $createdNow = ($age -ge 0 -and $age -lt 5)
         }
     }
 

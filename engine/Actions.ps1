@@ -1,6 +1,11 @@
 ﻿#Requires -Version 5.1
 # pckit engine | actions: game/system tweaks as data (apply / verify / undo)
 
+$script:PckitPerformancePowerPlans = @(
+    'e9a42b02-d5df-448d-aa00-03f14749eb61', # Ultimate Performance
+    '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'  # High Performance
+)
+
 function Get-PckitActions {
     param([string]$Directory)
 
@@ -9,6 +14,11 @@ function Get-PckitActions {
 
     $raw = Get-Content -LiteralPath $file -Raw -Encoding UTF8
     $data = ConvertFrom-Json $raw
+    foreach ($action in $data) {
+        if (-not $action.myth -and -not $action.PSObject.Properties['verify']) {
+            $action | Add-Member -NotePropertyName verify -NotePropertyValue @($action.steps)
+        }
+    }
     return @($data)
 }
 
@@ -16,20 +26,35 @@ function Get-PckitRegState {
     param([string]$Path, [string]$Name)
 
     $value = $null
+    $kind = $null
     $exists = $false
     if (Test-Path -LiteralPath $Path) {
         $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
         if ($item -and ($item.GetValueNames() -contains $Name)) {
             $exists = $true
-            $value = $item.GetValue($Name)
+            $kind = $item.GetValueKind($Name).ToString()
+            $value = $item.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         }
     }
-    return [pscustomobject]@{ Exists = $exists; Value = $value }
+    return [pscustomobject]@{ Exists = $exists; Value = $value; Kind = $kind }
+}
+
+function Test-PckitRegMatch {
+    param($State, $Expected, [string]$Kind)
+    if (-not $State.Exists -or ($Kind -and $State.Kind -and $State.Kind -ne $Kind)) { return $false }
+    if ($Expected -is [array]) {
+        if ($State.Value -isnot [array] -or $State.Value.Count -ne $Expected.Count) { return $false }
+        for ($i = 0; $i -lt $Expected.Count; $i++) {
+            if ([string]$State.Value[$i] -cne [string]$Expected[$i]) { return $false }
+        }
+        return $true
+    }
+    return ($State.Value -isnot [array] -and [string]$State.Value -ceq [string]$Expected)
 }
 
 function Get-PckitActivePowerPlan {
     $out = & powercfg /getactivescheme 2>$null
-    if ($out -match '([0-9a-fA-F-]{36})') { return $matches[1] }
+    if ($LASTEXITCODE -eq 0 -and ($out -join "`n") -match '\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b') { return $matches[1] }
     return $null
 }
 
@@ -89,12 +114,44 @@ function Get-PckitPowerSetting {
     return (Get-PckitPowerValueFromQuery -Text $out)
 }
 
+# Только для массового чтения. Переменная локальна для одного вызова списка,
+# поэтому применение и откат всегда запрашивают текущее состояние заново.
+function New-PckitReadInventory {
+    param($Actions)
+    if (@($Actions).Count -lt 8) { return $null }
+    $types = @($Actions | ForEach-Object { $_.steps } | ForEach-Object { $_.type })
+    $cache = @{}
+    if ($types -contains 'service') {
+        try {
+            $services = @{}
+            foreach ($svc in @(Get-CimInstance -ClassName Win32_Service -Property Name,StartMode,State -ErrorAction Stop)) {
+                $services[$svc.Name] = $svc
+            }
+            $cache.services = $services
+        } catch { }
+    }
+    if ($types -contains 'task') {
+        try {
+            $tasks = @{}
+            foreach ($task in @(Get-ScheduledTask -ErrorAction Stop)) {
+                $tasks[([string]$task.TaskPath + $task.TaskName)] = $task
+            }
+            $cache.tasks = $tasks
+        } catch { }
+    }
+    return $cache
+}
+
 function Get-PckitServiceInfo {
     param([string]$Name)
     $svc = $null
-    try {
-        $svc = Get-CimInstance -ClassName Win32_Service -Filter ("Name='{0}'" -f $Name.Replace("'", "''")) -ErrorAction Stop
-    } catch { $svc = $null }
+    if ($PckitReadInventory -and $PckitReadInventory.services) {
+        $svc = $PckitReadInventory.services[$Name]
+    } else {
+        try {
+            $svc = Get-CimInstance -ClassName Win32_Service -Filter ("Name='{0}'" -f $Name.Replace("'", "''")) -ErrorAction Stop
+        } catch { $svc = $null }
+    }
     if (-not $svc) { return [pscustomobject]@{ Exists = $false; Mode = $null; Running = $false } }
 
     $mode = switch ([string]$svc.StartMode) {
@@ -133,6 +190,7 @@ function Test-PckitScModeEqual {
 
 function Get-PckitTaskByPath {
     param([string]$Path)
+    if ($PckitReadInventory -and $PckitReadInventory.tasks) { return $PckitReadInventory.tasks[$Path] }
     $idx = $Path.LastIndexOf('\')
     if ($idx -lt 0) { return $null }
     $taskPath = $Path.Substring(0, $idx + 1)
@@ -171,23 +229,23 @@ function Get-PckitNetPowerAdapters {
     foreach ($a in $adapters) {
         $pnp = [string]$a.PnPDeviceID
         $inst = $null
-        if ($pnp) { $inst = $wmi | Where-Object { ([string]$_.InstanceName).StartsWith($pnp, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1 }
+        if ($pnp) { $inst = $wmi | Where-Object { [string]$_.InstanceName -match ('^' + [regex]::Escape($pnp) + '(?:_\d+)?$') } | Select-Object -First 1 }
         if ($inst) {
             [void]$result.Add([pscustomobject]@{ Name = [string]$a.Name; Allow = $(if ($inst.Enable) { 'Enabled' } else { 'Disabled' }); Wmi = $inst })
             continue
         }
         $pm = $null
         try { $pm = Get-NetAdapterPowerManagement -Name $a.Name -ErrorAction Stop } catch { $pm = $null }
-        if (-not $pm -or -not $pm.PSObject.Properties['AllowComputerToTurnOffDevice']) { continue }
+        if (-not $pm -or [string]$pm.AllowComputerToTurnOffDevice -notin 'Enabled', 'Disabled') { continue }
         [void]$result.Add([pscustomobject]@{ Name = [string]$a.Name; Allow = [string]$pm.AllowComputerToTurnOffDevice; Wmi = $null })
     }
     return $result.ToArray()
 }
 
 function Test-PckitActionSupported {
-    param($Action)
+    param($Action, [int]$Build = [Environment]::OSVersion.Version.Build)
     if ($Action.minBuild) {
-        return ([Environment]::OSVersion.Version.Build -ge [int]$Action.minBuild)
+        return ($Build -ge [int]$Action.minBuild)
     }
     return $true
 }
@@ -223,10 +281,10 @@ function Get-PckitActionNotFitReason {
 function Test-PckitActionState {
     param($Action)
 
-    $balancedGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
     $checks = New-Object System.Collections.ArrayList
     $applied = 0
     $total = 0
+    $partial = $false
 
     if ($Action.myth) {
         return [pscustomobject]@{ Status = 'myth'; Checks = @(); Applied = 0; Total = 0 }
@@ -239,13 +297,14 @@ function Test-PckitActionState {
         return [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Ok = $false; Detail = $notFit }); Applied = 0; Total = 0 }
     }
 
-    foreach ($v in @($Action.verify)) {
+    $verify = if ($Action.verify) { $Action.verify } else { $Action.steps }
+    foreach ($v in @($verify)) {
         if (-not $v) { continue }
-        $total++
         $ok = $false
+        $available = $true
         $detail = ''
 
-        switch ([string]$v.type) {
+        try { switch ([string]$v.type) {
             { $_ -in 'nvidia', 'cs2cfg', 'cs2launch', 'workgpu' } {
                 $r = switch ([string]$v.type) {
                     'workgpu'   { Test-PckitVerifyWorkGpu }
@@ -253,29 +312,21 @@ function Test-PckitActionState {
                     'cs2cfg'    { Test-PckitVerifyCs2Cfg -Verify $v }
                     'cs2launch' { Test-PckitVerifyCs2Launch -Verify $v }
                 }
-                if ($r.NotApplicable) {
-                    return [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Ok = $false; Detail = $r.Detail }); Applied = 0; Total = 0 }
-                }
+                $available = -not $r.NotApplicable
+                $partial = $partial -or $r.Partial
                 $ok = [bool]$r.Ok; $detail = [string]$r.Detail
             }
             'reg' {
                 $state = Get-PckitRegState -Path ([string]$v.path) -Name ([string]$v.name)
-                if ($state.Exists) {
-                    if ($v.value -is [array] -or $state.Value -is [array]) {
-                        $ok = ((@($state.Value) -join ',') -eq (@($v.value) -join ','))
-                        $detail = ('сейчас: {0}' -f (@($state.Value) -join ','))
-                    } else {
-                        $ok = ([string]$state.Value -eq [string]$v.value)
-                        $detail = ('сейчас: {0}' -f $state.Value)
-                    }
-                } else {
-                    $detail = 'значения нет'
-                }
+                $ok = Test-PckitRegMatch -State $state -Expected $v.value -Kind $v.valueType
+                $detail = if ($state.Exists) { '{0}: {1}' -f $v.name, (@($state.Value) -join ',') } else { '{0}: значения нет' -f $v.name }
             }
             'regkv' {
                 $vName = Expand-PckitActionText -Text ([string]$v.name)
                 if ($null -eq $vName) {
-                    return [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Ok = $false; Detail = $(if ([string]$v.name -match 'dotaexe') { 'Dota 2 не найдена' } else { 'CS2 не найдена' }) }); Applied = 0; Total = 0 }
+                    $available = $false
+                    $detail = if ([string]$v.name -match 'dotaexe') { 'Dota 2 не найдена' } else { 'CS2 не найдена' }
+                    break
                 }
                 $state = Get-PckitRegState -Path ([string]$v.path) -Name $vName
                 if ($state.Exists) {
@@ -290,25 +341,29 @@ function Test-PckitActionState {
             }
             'powerplan' {
                 $active = Get-PckitActivePowerPlan
-                if ($v.notBalanced) {
-                    $ok = ($active -and $active -ne $balancedGuid)
-                    $detail = ('схема: {0}' -f $active)
-                }
+                $ok = $active -in $script:PckitPerformancePowerPlans
+                $detail = if ($active -eq $script:PckitPerformancePowerPlans[0]) { 'Максимальная производительность' }
+                elseif ($active -eq $script:PckitPerformancePowerPlans[1]) { 'Высокая производительность' }
+                elseif ($active) { 'другая схема: ' + $active }
+                else { 'активная схема не определена' }
             }
             'service' {
                 $info = Get-PckitServiceInfo -Name ([string]$v.name)
                 if (-not $info.Exists) {
-                    $ok = $true; $detail = 'службы нет'
+                    $available = $false; $detail = ('служба {0} недоступна' -f $v.name)
                 } else {
                     $target = ConvertTo-PckitScMode -StartType ([string]$v.startType)
-                    $ok = [bool]($target -and (Test-PckitScModeEqual -Current $info.Mode -Target $target))
+                    $modeOk = $target -and (Test-PckitScModeEqual -Current $info.Mode -Target $target)
+                    $ok = $modeOk -and (-not $v.stop -or -not $info.Running)
+                    $partial = $partial -or ($modeOk -and -not $ok)
                     $detail = ('{0}: {1}' -f $v.name, $info.Mode)
+                    if ($v.stop -and $info.Running) { $detail += ', ещё запущена' }
                 }
             }
             'task' {
                 $t = Get-PckitTaskByPath -Path ([string]$v.path)
                 if (-not $t) {
-                    $ok = $true; $detail = 'задачи нет'
+                    $available = $false; $detail = ('задача {0} недоступна' -f $v.path)
                 } else {
                     $ok = ([string]$t.State -eq 'Disabled')
                     $detail = ('{0}: {1}' -f $t.TaskName, $t.State)
@@ -318,14 +373,19 @@ function Test-PckitActionState {
                 $scheme = Get-PckitActivePowerPlan
                 $cur = Get-PckitPowerSetting -Scheme $scheme -Subgroup ([string]$v.subgroup) -Setting ([string]$v.setting)
                 if ($cur) {
-                    $ok = ([int64]$cur.Ac -eq [int64]$v.value)
-                    $detail = ('от сети: {0}' -f $cur.Ac)
+                    $ac = [int64]$cur.Ac -eq [int64]$v.value
+                    $dc = [int64]$cur.Dc -eq [int64]$v.value
+                    $ok = $ac -and $dc
+                    $partial = $partial -or ($ac -xor $dc)
+                    $detail = ('от сети: {0}, от батареи: {1}' -f $cur.Ac, $cur.Dc)
                 } else {
-                    $detail = 'настройки нет'
+                    $available = $false; $detail = 'параметр недоступен в активной схеме питания'
                 }
             }
             'devreg' {
                 $r = Test-PckitVerifyDevReg -Verify $v
+                $available = -not $r.NotApplicable
+                $partial = $partial -or $r.Partial
                 $ok = [bool]$r.Ok; $detail = [string]$r.Detail
             }
             'hibernate' {
@@ -334,18 +394,26 @@ function Test-PckitActionState {
                 if (-not $ok) { $detail = 'гибернация включена' }
             }
             'netpower' {
-                $bad = @(Get-PckitNetPowerAdapters | Where-Object { $_.Allow -eq 'Enabled' })
-                $ok = ($bad.Count -eq 0)
-                if (-not $ok) { $detail = ('разрешено отключение: {0}' -f ((@($bad | ForEach-Object { $_.Name })) -join ', ')) }
+                $adapters = @(Get-PckitNetPowerAdapters)
+                $bad = @($adapters | Where-Object { $_.Allow -eq 'Enabled' })
+                $available = $adapters.Count -gt 0
+                $ok = $available -and $bad.Count -eq 0
+                $partial = $partial -or ($bad.Count -gt 0 -and $bad.Count -lt $adapters.Count)
+                if (-not $available) { $detail = 'нет адаптеров с доступной настройкой питания' }
+                elseif (-not $ok) { $detail = ('разрешено отключение: {0}' -f ($bad.Name -join ', ')) }
             }
+        } } catch {
+            $detail = 'не удалось проверить параметр: ' + $_.Exception.Message
         }
+        if ($available) { $total++ }
         if ($ok) { $applied++ }
-        [void]$checks.Add([pscustomobject]@{ Ok = $ok; Detail = $detail })
+        [void]$checks.Add([pscustomobject]@{ Ok = $ok; Detail = $detail; Available = $available })
     }
 
     $status = 'notApplied'
     if ($total -gt 0 -and $applied -eq $total) { $status = 'applied' }
-    elseif ($applied -gt 0) { $status = 'partial' }
+    elseif ($applied -gt 0 -or $partial) { $status = 'partial' }
+    elseif ($total -eq 0 -and $checks.Count -gt 0) { $status = 'notfit' }
 
     return [pscustomobject]@{
         Status = $status
@@ -357,6 +425,7 @@ function Test-PckitActionState {
 
 function Get-PckitActionsState {
     param($Actions, [switch]$SkipProgress)
+    $PckitReadInventory = New-PckitReadInventory $Actions
 
     $i = 0
     $result = New-Object System.Collections.ArrayList
@@ -387,7 +456,12 @@ function Invoke-PckitStepService {
 
     $info = Get-PckitServiceInfo -Name $name
     if (-not $info.Exists) { return [pscustomobject]@{ Status = 'skip'; Message = ('службы {0} нет' -f $name); Failed = 0 } }
-    if (Test-PckitScModeEqual -Current $info.Mode -Target $target) {
+    $changeMode = -not (Test-PckitScModeEqual -Current $info.Mode -Target $target)
+    $stopRunning = $Step.stop -and $info.Running
+    if ($stopRunning -and $info.Mode -eq 'disabled') {
+        return [pscustomobject]@{ Status = 'skip'; Message = 'запуск службы уже отключён; остановится при перезагрузке'; Failed = 0 }
+    }
+    if (-not $changeMode -and -not $stopRunning) {
         return [pscustomobject]@{ Status = 'ok'; Message = 'уже так'; Failed = 0 }
     }
     if (-not $Run) {
@@ -395,18 +469,20 @@ function Invoke-PckitStepService {
     }
 
     try {
-        & sc.exe config $name start= $target 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            return [pscustomobject]@{ Status = 'fail'; Message = ('sc код {0}' -f $LASTEXITCODE); Failed = 1 }
+        if ($changeMode) {
+            if ($Journal) {
+                Add-PckitCommandTracked -Journal $Journal -Undo ('sc config "{0}" start= {1}' -f $name, $info.Mode) -Note ('служба {0}' -f $name)
+            }
+            & sc.exe config $name start= $target 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                return [pscustomobject]@{ Status = 'fail'; Message = ('sc код {0}' -f $LASTEXITCODE); Failed = 1 }
+            }
         }
-        if ($Journal) {
-            Add-PckitCommandTracked -Journal $Journal -Undo ('sc config "{0}" start= {1}' -f $name, $info.Mode) -Note ('служба {0}' -f $name)
-        }
-        if ($Step.stop -and $info.Running) {
-            Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
+        if ($stopRunning) {
             if ($Journal) {
                 Add-PckitCommandTracked -Journal $Journal -Undo ('net start "{0}"' -f $name) -Note ('служба {0}: запустить' -f $name)
             }
+            Stop-Service -Name $name -ErrorAction Stop
         }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
@@ -424,10 +500,10 @@ function Invoke-PckitStepTask {
     if (-not $Run) { return [pscustomobject]@{ Status = 'dry'; Message = ('отключить задачу {0}' -f $path); Failed = 0 } }
 
     try {
-        Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null
         if ($Journal) {
             Add-PckitCommandTracked -Journal $Journal -Undo ('schtasks /Change /TN "{0}" /ENABLE' -f $path) -Note ('задача {0}' -f $t.TaskName)
         }
+        Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -447,16 +523,17 @@ function Invoke-PckitStepPowercfg {
     if (-not $Run) { return [pscustomobject]@{ Status = 'dry'; Message = ('powercfg {0} = {1} (от сети и от батареи)' -f $set, $val); Failed = 0 } }
 
     try {
-        & powercfg /setacvalueindex $scheme $sub $set $val 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
-        & powercfg /setdcvalueindex $scheme $sub $set $val 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
-        & powercfg /setactive $scheme 2>&1 | Out-Null
         if ($Journal) {
             # scheme_current: применить значения, не переключая схему (иначе откат снова включал бы «максимальную»)
             $undo = 'powercfg /setacvalueindex {0} {1} {2} {3} && powercfg /setdcvalueindex {0} {1} {2} {4} && powercfg /setactive scheme_current' -f $scheme, $sub, $set, $prev.Ac, $prev.Dc
             Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note 'настройка схемы питания'
         }
+        & powercfg /setacvalueindex $scheme $sub $set $val 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
+        & powercfg /setdcvalueindex $scheme $sub $set $val 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
+        & powercfg /setactive $scheme 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -471,11 +548,11 @@ function Invoke-PckitStepHibernate {
     if (-not $Run) { return [pscustomobject]@{ Status = 'dry'; Message = 'powercfg /hibernate off'; Failed = 0 } }
 
     try {
-        & powercfg /hibernate off 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
         if ($Journal) {
             Add-PckitCommandTracked -Journal $Journal -Undo 'powercfg /hibernate on' -Note 'гибернация'
         }
+        & powercfg /hibernate off 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -487,44 +564,75 @@ function Invoke-PckitStepHibernate {
 #         tcpif (TCP-параметры интерфейса физической карты), pcidisplay (Enum\PCI видеокарты + sub),
 #         pcinet (Enum\PCI физической сетевой карты + sub; только PCI-карты, USB и виртуальные пропускаются).
 # ndi: true — писать только если драйвер сетевой карты знает такой параметр (Ndi\Params\<name>).
+function Get-PckitDisplayDevices {
+    if ($PckitReadInventory -and $PckitReadInventory.ContainsKey('display')) { return $PckitReadInventory.display }
+    $devices = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId })
+    if ($null -ne $PckitReadInventory) { $PckitReadInventory.display = $devices }
+    return $devices
+}
+
 function Get-PckitDevRegTargets {
     param($Step)
 
     $paths = New-Object System.Collections.ArrayList
     $physical = @()
     if ([string]$Step.target -in 'net', 'tcpif', 'pcinet') {
-        try { $physical = @(Get-NetAdapter -Physical -ErrorAction Stop) } catch { $physical = @() }
+        if ($PckitReadInventory -and $PckitReadInventory.ContainsKey('physical')) { $physical = $PckitReadInventory.physical }
+        else {
+            try {
+                $physical = @(Get-NetAdapter -Physical -ErrorAction Stop)
+                if ($null -ne $PckitReadInventory) { $PckitReadInventory.physical = $physical }
+            } catch { $physical = @() }
+        }
     }
     switch ([string]$Step.target) {
         'display' {
-            $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
-            foreach ($k in @(Get-ChildItem -LiteralPath $cls -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
-                $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+            try { $devices = @(Get-PckitDisplayDevices) }
+            catch { break }
+            foreach ($d in $devices) {
+                $key = 'driver:' + $d.InstanceId
+                if ($PckitReadInventory -and $PckitReadInventory.ContainsKey($key)) { $driver = $PckitReadInventory[$key] }
+                else {
+                    try {
+                        $driver = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_Driver' -ErrorAction Stop
+                        if ($null -ne $PckitReadInventory) { $PckitReadInventory[$key] = $driver }
+                    } catch { continue }
+                }
+                if ([string]$driver.Data -notmatch '^\{4d36e968-e325-11ce-bfc1-08002be10318\}\\\d{4}$') { continue }
+                $path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + $driver.Data
+                $p = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
                 if (-not $p) { continue }
                 if ($Step.vendor -and ([string]$p.ProviderName + ' ' + [string]$p.DriverDesc) -notmatch [regex]::Escape([string]$Step.vendor)) { continue }
-                [void]$paths.Add(('{0}\{1}' -f $cls, $k.PSChildName))
+                if ($paths -notcontains $path) { [void]$paths.Add($path) }
             }
         }
         'net' {
             $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-            $guids = @($physical | ForEach-Object { ([string]$_.InterfaceGuid).ToLower() })
+            $guids = @($physical | ForEach-Object { ([string]$_.InterfaceGuid).Trim('{}') })
             foreach ($k in @(Get-ChildItem -LiteralPath $cls -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
                 $id = [string](Get-ItemProperty -LiteralPath $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
-                if (-not $id -or $guids -notcontains $id.ToLower()) { continue }
+                if (-not $id -or $guids -notcontains $id.Trim('{}')) { continue }
                 $base = '{0}\{1}' -f $cls, $k.PSChildName
-                if ($Step.ndi -and -not (Test-Path -LiteralPath ('{0}\Ndi\Params\{1}' -f $base, [string]$Step.name))) { continue }
+                if ($Step.ndi) {
+                    $paramPath = '{0}\Ndi\Params\{1}' -f $base, [string]$Step.name
+                    if (-not (Test-Path -LiteralPath $paramPath)) { continue }
+                    $enumPath = Join-Path $paramPath 'enum'
+                    if ($null -ne $Step.value -and (Test-Path -LiteralPath $enumPath) -and -not (Test-PckitRegValue -Path $enumPath -Name ([string]$Step.value))) { continue }
+                }
                 [void]$paths.Add($base)
             }
         }
         'tcpif' {
             foreach ($a in $physical) {
-                $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f ([string]$a.InterfaceGuid).ToLower()
+                $guid = [guid]::Empty
+                if (-not [guid]::TryParse([string]$a.InterfaceGuid, [ref]$guid)) { continue }
+                $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f $guid.ToString('B')
                 if (Test-Path -LiteralPath $p) { [void]$paths.Add($p) }
             }
         }
         'pcidisplay' {
             $devs = @()
-            try { $devs = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -like 'PCI\*' }) } catch { $devs = @() }
+            try { $devs = @(Get-PckitDisplayDevices | Where-Object { $_.InstanceId -like 'PCI\*' }) } catch { $devs = @() }
             foreach ($d in $devs) {
                 if ($Step.vendor -and ([string]$d.Manufacturer + ' ' + [string]$d.FriendlyName) -notmatch [regex]::Escape([string]$Step.vendor)) { continue }
                 [void]$paths.Add(('HKLM:\SYSTEM\CurrentControlSet\Enum\{0}\Device Parameters' -f $d.InstanceId))
@@ -571,19 +679,22 @@ function Invoke-PckitStepDevReg {
 function Test-PckitVerifyDevReg {
     param($Verify)
     $targets = @(Get-PckitDevRegTargets -Step $Verify)
-    if ($targets.Count -eq 0) { return [pscustomobject]@{ Ok = $true; Detail = 'нет подходящих устройств' } }
+    if ($targets.Count -eq 0) { return [pscustomobject]@{ Ok = $false; NotApplicable = $true; Detail = 'нет подходящих устройств' } }
+    $kind = if ($Verify.valueType) { [string]$Verify.valueType } else { 'DWord' }
     $bad = 0
     foreach ($p in $targets) {
         $s = Get-PckitRegState -Path $p -Name ([string]$Verify.name)
-        if (-not $s.Exists -or [string]$s.Value -ne [string]$Verify.value) { $bad++ }
+        if (-not (Test-PckitRegMatch -State $s -Expected $Verify.value -Kind $kind)) { $bad++ }
     }
-    return [pscustomobject]@{ Ok = ($bad -eq 0); Detail = ('{0}: {1} из {2} устройств' -f $Verify.name, ($targets.Count - $bad), $targets.Count) }
+    return [pscustomobject]@{ Ok = ($bad -eq 0); Partial = ($bad -gt 0 -and $bad -lt $targets.Count); Detail = ('{0}: {1} из {2} устройств' -f $Verify.name, ($targets.Count - $bad), $targets.Count) }
 }
 
 function Invoke-PckitStepNetPower {
     param($Step, $Journal, [switch]$Run)
 
-    $todo = @(Get-PckitNetPowerAdapters | Where-Object { $_.Allow -eq 'Enabled' })
+    $adapters = @(Get-PckitNetPowerAdapters)
+    if (-not $adapters.Count) { return [pscustomobject]@{ Status = 'skip'; Message = 'нет адаптеров с доступной настройкой питания'; Failed = 0 } }
+    $todo = @($adapters | Where-Object { $_.Allow -eq 'Enabled' })
     if ($todo.Count -eq 0) { return [pscustomobject]@{ Status = 'ok'; Message = 'уже так'; Failed = 0 } }
     if (-not $Run) {
         return [pscustomobject]@{ Status = 'dry'; Message = ('не отключать для экономии: {0}' -f ((@($todo | ForEach-Object { $_.Name })) -join ', ')); Failed = 0 }
@@ -594,17 +705,17 @@ function Invoke-PckitStepNetPower {
     foreach ($a in $todo) {
         try {
             if ($a.Wmi) {
-                Set-CimInstance -InputObject $a.Wmi -Property @{ Enable = $false } -ErrorAction Stop
                 # без -f: фигурные скобки скрипта сломали бы форматирование
                 $cmd = "Get-CimInstance -Namespace 'root\wmi' -ClassName MSPower_DeviceEnable | Where-Object { `$_.InstanceName -eq '" + ([string]$a.Wmi.InstanceName).Replace("'", "''") + "' } | Set-CimInstance -Property @{ Enable = `$true }"
             } else {
-                Set-NetAdapterPowerManagement -Name $a.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop
                 $cmd = "Set-NetAdapterPowerManagement -Name '{0}' -AllowComputerToTurnOffDevice Enabled" -f $a.Name.Replace("'", "''")
             }
             if ($Journal) {
                 $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
                 Add-PckitCommandTracked -Journal $Journal -Undo ('powershell -NoProfile -NonInteractive -EncodedCommand {0}' -f $b64) -Note ('сетевая карта {0}' -f $a.Name)
             }
+            if ($a.Wmi) { Set-CimInstance -InputObject $a.Wmi -Property @{ Enable = $false } -ErrorAction Stop }
+            else { Set-NetAdapterPowerManagement -Name $a.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop }
         } catch {
             $failed++; [void]$msgs.Add(('{0}: {1}' -f $a.Name, $_.Exception.Message))
         }
@@ -721,20 +832,17 @@ function Invoke-PckitAction {
                 if ($Run) {
                     try {
                         $prev = Get-PckitActivePowerPlan
-                        $ultimate = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-                        $high = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-                        & powercfg /setactive $ultimate 2>$null | Out-Null
-                        if ($LASTEXITCODE -ne 0) { & powercfg /setactive $high 2>$null | Out-Null }
-
-                        if ($LASTEXITCODE -eq 0) {
-                            # схема уже была нужной — откатывать нечего
-                            if ($Journal -and $prev -and $prev -ne (Get-PckitActivePowerPlan)) {
+                        if (-not $prev) { throw 'не удалось определить текущую схему питания' }
+                        if ($prev -notin $script:PckitPerformancePowerPlans) {
+                            if ($Journal) {
                                 Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0}' -f $prev) -Note 'схема электропитания'
                             }
-                            $status = 'ok'
-                        } else {
-                            $status = 'fail'; $failed++; $msg = ('powercfg код {0}' -f $LASTEXITCODE)
+                            $ultimate, $high = $script:PckitPerformancePowerPlans
+                            & powercfg /setactive $ultimate 2>$null | Out-Null
+                            if ($LASTEXITCODE -ne 0) { & powercfg /setactive $high 2>$null | Out-Null }
+                            if ($LASTEXITCODE -ne 0) { throw ('powercfg код {0}' -f $LASTEXITCODE) }
                         }
+                        $status = 'ok'
                     } catch {
                         $status = 'fail'; $failed++; $msg = $_.Exception.Message
                     }
@@ -781,35 +889,28 @@ function Invoke-PckitActions {
     $results = New-Object System.Collections.ArrayList
     $i = 0
     # граница партии: всё, что запишется в журнал с этого момента, можно откатить отдельно
-    $since = (Get-Date).ToString('s')
-    $script:PckitBatchSince = $since
+    $since = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffffff')
     $countBefore = Get-PckitJournalCount -Journal $journal
     $ordered = Sort-PckitActionsPowerFirst -Actions $Actions
     $total = @($ordered).Count
 
-    foreach ($action in $ordered) {
-        $i++
-        Write-Progress -Activity 'Применение настроек' -Status $action.title -PercentComplete (($i / $total) * 100)
-        $before = @{}
-        foreach ($k in $script:PckitJournalKinds) { $before[$k] = @($journal.$k).Count }
-        $script:PckitCurrentAct = [string]$action.id
-        $r = Invoke-PckitAction -Action $action -Journal $journal -Run:$Run
-        $script:PckitCurrentAct = $null
-        [void]$results.Add($r)
-        # метка действия на новых записях журнала: по ней переключатель в UI откатывает одно действие
-        foreach ($k in $script:PckitJournalKinds) {
-            $list = @($journal.$k)
-            for ($j = $before[$k]; $j -lt $list.Count; $j++) {
-                if ($list[$j]) { $list[$j] | Add-Member -NotePropertyName act -NotePropertyValue ([string]$action.id) -Force }
-            }
+    $script:PckitBatchSince = $since
+    try {
+        foreach ($action in $ordered) {
+            $i++
+            Write-Progress -Activity 'Применение настроек' -Status $action.title -PercentComplete (($i / $total) * 100)
+            $script:PckitCurrentAct = [string]$action.id
+            [void]$results.Add((Invoke-PckitAction -Action $action -Journal $journal -Run:$Run))
         }
+    } finally {
+        $script:PckitCurrentAct = $null
+        $script:PckitBatchSince = $null
+        Write-Progress -Activity 'Применение настроек' -Completed
     }
-    Write-Progress -Activity 'Применение настроек' -Completed
-    $script:PckitBatchSince = $null
 
     $journalPath = $null
     if ($Run -and -not (Test-PckitJournalEmpty -Journal $journal)) {
-        $journalPath = Save-PckitJournal -Journal $journal
+        $journalPath = Join-Path (Get-PckitStateRoot) 'undo.json'
         # партию запоминаем, только если она что-то записала — иначе «откатить последнее» указывало бы в пустоту
         if ((Get-PckitJournalCount -Journal $journal) -gt $countBefore) {
             try { Save-PckitLastBatch -Since $since -Ids @($ordered | ForEach-Object { [string]$_.id }) } catch { }

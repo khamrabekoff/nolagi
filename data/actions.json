@@ -3,17 +3,14 @@
     "id": "power.plan",
     "skipIf": { "laptop": true }, "skipWhy": "ноутбук: включайте, только когда играете от сети — от батареи она сядет быстрее",
     "group": "Питание",
-    "title": "Схема питания «Максимальная производительность»",
-    "what": "Процессор не сбрасывает частоты в простое и не экономит энергию во время игры.",
-    "effect": "Ровнее время кадра, меньше просадок при загрузке карты. Цена: +10–20 Вт и чуть больше шума.",
+    "title": "Схема питания для производительности",
+    "what": "Включает «Максимальную производительность» или «Высокую производительность», если первая схема недоступна.",
+    "effect": "Может уменьшить задержки при смене нагрузки. Потребление, нагрев и шум могут вырасти. Сравните плавность в одной сцене.",
     "effectLevel": "высокий",
     "risk": "low",
     "needs": "power",
     "steps": [
       { "type": "powerplan", "mode": "ultimate" }
-    ],
-    "verify": [
-      { "type": "powerplan", "notBalanced": true }
     ]
   },
   {
@@ -29,9 +26,6 @@
       { "type": "reg", "path": "HKCU:\\Control Panel\\Mouse", "name": "MouseSpeed", "value": "0", "valueType": "String" },
       { "type": "reg", "path": "HKCU:\\Control Panel\\Mouse", "name": "MouseThreshold1", "value": "0", "valueType": "String" },
       { "type": "reg", "path": "HKCU:\\Control Panel\\Mouse", "name": "MouseThreshold2", "value": "0", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Control Panel\\Mouse", "name": "MouseSpeed", "value": "0" }
     ]
   },
   {
@@ -46,9 +40,6 @@
     "requires": { "gpu": "nvidia", "cs2": true },
     "steps": [
       { "type": "nvidia", "exe": "cs2.exe", "id": 274197361, "value": 1, "title": "режим управления питанием: максимальная производительность" }
-    ],
-    "verify": [
-      { "type": "nvidia", "exe": "cs2.exe", "id": 274197361, "value": 1 }
     ]
   },
   {
@@ -63,9 +54,6 @@
     "requires": { "gpu": "nvidia", "cs2": true },
     "steps": [
       { "type": "nvidia", "exe": "cs2.exe", "id": 8102046, "value": 1, "title": "режим низкой задержки: вкл." }
-    ],
-    "verify": [
-      { "type": "nvidia", "exe": "cs2.exe", "id": 8102046, "value": 1 }
     ]
   },
   {
@@ -81,9 +69,6 @@
     "requires": { "gpu": "nvidia", "cs2": true },
     "steps": [
       { "type": "nvidia", "exe": "cs2.exe", "id": 11041231, "value": 138504007, "title": "вертикальная синхронизация: выкл." }
-    ],
-    "verify": [
-      { "type": "nvidia", "exe": "cs2.exe", "id": 11041231, "value": 138504007 }
     ]
   },
   {
@@ -95,33 +80,28 @@
     "effectLevel": "низкий",
     "risk": "low",
     "needs": "none",
-    "requires": { "cs2": true },
+    "requires": { "cs2": true , "multiGpu": true },
     "boostIf": { "hybridGpu": true },
     "boostWhy": "у вас две видеокарты: закрепляем CS2 за мощной",
     "steps": [
-      { "type": "regkv", "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences", "name": "{cs2exe}", "key": "GpuPreference", "value": "2" }
-    ],
-    "verify": [
       { "type": "regkv", "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences", "name": "{cs2exe}", "key": "GpuPreference", "value": "2" }
     ]
   },
   {
     "id": "gpu.hags.on",
+    "expert": true,
     "group": "Видеокарта",
     "title": "Аппаратное планирование GPU (HAGS)",
-    "what": "Видеокарта сама управляет своей очередью кадров вместо Windows.",
-    "effect": "На современных картах (GeForce GTX 10 и новее, Radeon RX 5000 и новее) чуть ниже задержка и нагрузка на процессор; нужно для генерации кадров DLSS 3. Эффект в CS2 небольшой.",
+    "what": "Запрашивает аппаратное планирование GPU в настройках Windows.",
+    "effect": "Зависит от видеокарты, драйвера и игры. Проверяйте плавность в своей игре после перезагрузки.",
     "effectLevel": "низкий",
     "risk": "low",
     "needs": "admin",
     "minBuild": 19041,
-    "note": "Начинает действовать после перезагрузки.",
+    "note": "После перезагрузки проверьте переключатель в Параметры → Система → Дисплей → Графика. Запись в реестре сама по себе не подтверждает поддержку драйвером.",
     "requires": { "gpu": [ "nvidia", "amd" ] },
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", "name": "HwSchMode", "value": 2, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", "name": "HwSchMode", "value": 2 }
     ]
   },
   {
@@ -146,9 +126,6 @@
           "echo \"pckit autoexec loaded\""
         ]
       }
-    ],
-    "verify": [
-      { "type": "cs2cfg" }
     ]
   },
   {
@@ -163,9 +140,6 @@
     "note": "Перед применением закройте Steam (значок у часов → Выход), иначе Steam затрёт изменения.",
     "requires": { "cs2": true },
     "steps": [
-      { "type": "cs2launch", "add": [ "+exec autoexec" ] }
-    ],
-    "verify": [
       { "type": "cs2launch", "add": [ "+exec autoexec" ] }
     ]
   },
@@ -183,14 +157,6 @@
       "cs2": true
     },
     "steps": [
-      {
-        "type": "cs2launch",
-        "add": [
-          "-condebug"
-        ]
-      }
-    ],
-    "verify": [
       {
         "type": "cs2launch",
         "add": [
@@ -220,14 +186,6 @@
         "value": 1,
         "title": "режим управления питанием: максимальная производительность"
       }
-    ],
-    "verify": [
-      {
-        "type": "nvidia",
-        "exe": "dota2.exe",
-        "id": 274197361,
-        "value": 1
-      }
     ]
   },
   {
@@ -251,14 +209,6 @@
         "value": 1,
         "title": "режим низкой задержки: вкл."
       }
-    ],
-    "verify": [
-      {
-        "type": "nvidia",
-        "exe": "dota2.exe",
-        "id": 8102046,
-        "value": 1
-      }
     ]
   },
   {
@@ -272,21 +222,12 @@
     "needs": "none",
     "requires": {
       "dota": true
-    },
+    , "multiGpu": true },
     "boostIf": {
       "hybridGpu": true
     },
     "boostWhy": "у вас две видеокарты: закрепляем Dota 2 за мощной",
     "steps": [
-      {
-        "type": "regkv",
-        "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
-        "name": "{dotaexe}",
-        "key": "GpuPreference",
-        "value": "2"
-      }
-    ],
-    "verify": [
       {
         "type": "regkv",
         "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
@@ -318,14 +259,6 @@
         "value": 3,
         "valueType": "DWord"
       }
-    ],
-    "verify": [
-      {
-        "type": "reg",
-        "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\dota2.exe\\PerfOptions",
-        "name": "CpuPriorityClass",
-        "value": 3
-      }
     ]
   },
   {
@@ -337,10 +270,10 @@
     "effectLevel": "низкий",
     "risk": "low",
     "needs": "none",
+    "requires": {"multiGpu": true},
     "boostIf": { "hybridGpu": true },
     "boostWhy": "у вас две видеокарты: закрепляем рабочие программы за мощной",
-    "steps": [ { "type": "workgpu" } ],
-    "verify": [ { "type": "workgpu" } ]
+    "steps": [ { "type": "workgpu" } ]
   },  {
     "id": "gamedvr.off",
     "group": "Игровой режим",
@@ -353,9 +286,6 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_Enabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_Enabled", "value": 0 }
     ]
   },
   {
@@ -371,29 +301,21 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\GameBar", "name": "AutoGameModeEnabled", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\GameBar", "name": "AllowAutoGameMode", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\GameBar", "name": "AutoGameModeEnabled", "value": 1 }
     ]
   },
   {
     "id": "mmcss.games",
+    "expert": true,
     "group": "Планировщик",
     "title": "Приоритет игр в планировщике (MMCSS)",
     "what": "Меняет резерв CPU для мультимедиа и поднимает приоритет задачи Games.",
-    "effect": "Игра реже ждёт процессор за фоновыми задачами: ровнее фреймтайм на средних CPU.",
+    "effect": "Зависит от того, использует ли приложение профиль Games службы MMCSS. Пользу для конкретной игры нужно измерить.",
     "effectLevel": "средний",
     "risk": "medium",
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "SystemResponsiveness", "value": 10, "valueType": "DWord" },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "GPU Priority", "value": 8, "valueType": "DWord" },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "Priority", "value": 6, "valueType": "DWord" },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "Scheduling Category", "value": "High", "valueType": "String" },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "SFIO Priority", "value": "High", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "Priority", "value": 6 }
+      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games", "name": "Scheduling Category", "value": "High", "valueType": "String" }
     ]
   },
   {
@@ -408,9 +330,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling", "name": "PowerThrottlingOff", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling", "name": "PowerThrottlingOff", "value": 1 }
     ]
   },
   {
@@ -424,9 +343,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config", "name": "DODownloadMode", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config", "name": "DODownloadMode", "value": 0 }
     ]
   },
   {
@@ -440,9 +356,6 @@
     "needs": "none",
     "steps": [
       { "type": "reg", "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys", "name": "Flags", "value": "506", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys", "name": "Flags", "value": "506" }
     ]
   },
   {
@@ -456,9 +369,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "NetworkThrottlingIndex", "value": -1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "NetworkThrottlingIndex", "value": -1 }
     ]
   },
   {
@@ -466,21 +376,18 @@
     "group": "Графика",
     "title": "Оптимизация для оконных игр",
     "what": "Windows 11 переключает оконные и borderless DX10/11 игры на более быстрый способ вывода кадра (флип-модель).",
-    "effect": "Меньше задержка и ровнее кадры в оконном и безрамочном режиме. На настоящий полноэкранный режим не влияет.",
+    "effect": "Может снизить задержку вывода в совместимых играх DX10/11 в оконном и безрамочном режиме.",
     "effectLevel": "средний",
     "risk": "low",
     "needs": "none",
-    "minBuild": 22000,
+    "minBuild": 22621,
+    "note": "Требуется Windows 11 22H2 или новее. После изменения перезапустите игру.",
     "steps": [
-      { "type": "regkv", "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences", "name": "DirectXUserGlobalSettings", "key": "SwapEffectUpgradeEnable", "value": "1" }
-    ],
-    "verify": [
       { "type": "regkv", "path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences", "name": "DirectXUserGlobalSettings", "key": "SwapEffectUpgradeEnable", "value": "1" }
     ]
   },
   {
     "id": "bgapps.off",
-    "boostIf": { "ramGbMax": 8 }, "boostWhy": "у вас 8 ГБ памяти или меньше: фоновые приложения отнимают её у игры",
     "group": "Фон",
     "title": "Запретить фоновые приложения",
     "what": "Приложения из Microsoft Store перестают работать в фоне, когда вы ими не пользуетесь.",
@@ -492,10 +399,6 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "BackgroundAppGlobalToggle", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "value": 1 },
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "BackgroundAppGlobalToggle", "value": 0 }
     ]
   },
   {
@@ -510,9 +413,6 @@
     "needs": "admin",
     "steps": [
       { "type": "powercfg", "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3", "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "value": 0 }
-    ],
-    "verify": [
-      { "type": "powercfg", "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3", "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "value": 0 }
     ]
   },
   {
@@ -526,9 +426,6 @@
     "needs": "admin",
     "steps": [
       { "type": "netpower", "allowTurnOff": false }
-    ],
-    "verify": [
-      { "type": "netpower" }
     ]
   },
   {
@@ -544,9 +441,6 @@
     "note": "На ноутбуке пропадёт режим гибернации; включение при загрузке станет чуть дольше.",
     "steps": [
       { "type": "hibernate", "state": "off" }
-    ],
-    "verify": [
-      { "type": "hibernate" }
     ]
   },
   {
@@ -561,9 +455,6 @@
     "note": "Нужна перезагрузка.",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\Dwm", "name": "OverlayTestMode", "value": 5, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\Dwm", "name": "OverlayTestMode", "value": 5 }
     ]
   },
   {
@@ -584,10 +475,6 @@
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338393Enabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353694Enabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353696Enabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo", "name": "Enabled", "value": 0 },
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SilentInstalledAppsEnabled", "value": 0 }
     ]
   },
   {
@@ -601,9 +488,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh", "name": "AllowNewsAndInterests", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh", "name": "AllowNewsAndInterests", "value": 0 }
     ]
   },
   {
@@ -620,10 +504,6 @@
       { "type": "reg", "path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "ShowCopilotButton", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "value": 1 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "value": 1 }
     ]
   },
   {
@@ -643,10 +523,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "TurnOffSavingSnapshots", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "DisableAIDataAnalysis", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "TurnOffSavingSnapshots", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "AllowRecallEnablement", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "TurnOffSavingSnapshots", "value": 1 }
     ]
   },
   {
@@ -663,9 +539,6 @@
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "DisableClickToDo", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "DisableClickToDo", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "DisableClickToDo", "value": 1 }
     ]
   },
   {
@@ -680,9 +553,6 @@
     "needs": "admin",
     "source": "optimizerDuck",
     "steps": [
-      { "type": "service", "name": "WSAIFabricSvc", "startType": "Manual" }
-    ],
-    "verify": [
       { "type": "service", "name": "WSAIFabricSvc", "startType": "Manual" }
     ]
   },
@@ -705,10 +575,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "ComposeInlineEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "GenAILocalFoundationalModelSettings", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "NewTabPageBingChatEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "CopilotPageContext", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "GenAILocalFoundationalModelSettings", "value": 1 }
     ]
   },
   {
@@ -728,10 +594,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "name": "DisableImageCreator", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "name": "DisableGenerativeErase", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "name": "DisableRemoveBackground", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "name": "DisableCocreator", "value": 1 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "name": "DisableGenerativeFill", "value": 1 }
     ]
   },
   {
@@ -747,9 +609,6 @@
     "source": "optimizerDuck",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\WindowsNotepad", "name": "DisableAIFeatures", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\WindowsNotepad", "name": "DisableAIFeatures", "value": 1 }
     ]
   },
   {
@@ -767,10 +626,6 @@
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_IrisRecommendations", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableConsumerAccountStateContent", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", "name": "HideSCAMeetNow", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_IrisRecommendations", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableConsumerAccountStateContent", "value": 1 }
     ]
   },
   {
@@ -786,9 +641,6 @@
     "source": "optimizerDuck",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control", "name": "SvcHostSplitThresholdInKB", "value": 16777216, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control", "name": "SvcHostSplitThresholdInKB", "value": 16777216 }
     ]
   },
   {
@@ -803,9 +655,6 @@
     "source": "Win11Debloat",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "value": 1 }
     ]
   },
   {
@@ -820,9 +669,6 @@
     "source": "Win11Debloat",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "value": 1 }
     ]
   },
   {
@@ -837,9 +683,6 @@
     "source": "Atlas OS, PC-Tuning",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\FTH", "name": "Enabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\FTH", "name": "Enabled", "value": 0 }
     ]
   },
   {
@@ -854,9 +697,6 @@
     "minBuild": 22631,
     "steps": [
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings", "name": "TaskbarEndTask", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings", "name": "TaskbarEndTask", "value": 1 }
     ]
   },
   {
@@ -871,15 +711,11 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "WaitToKillAppTimeout", "value": "2000", "valueType": "String" },
       { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "HungAppTimeout", "value": "2000", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "WaitToKillAppTimeout", "value": "2000" },
-      { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "HungAppTimeout", "value": "2000" }
     ]
   },
   {
     "id": "visualfx.perf",
-    "boostIf": { "ramGbMax": 8 }, "boostWhy": "у вас 8 ГБ памяти или меньше: облегчённый интерфейс заметно экономит ресурсы",
+    "boostIf": { "ramGbMax": 8 }, "boostWhy": "У вас до 8 ГБ памяти. Упрощение эффектов меняет внешний вид Windows, прирост FPS не гарантирован.",
     "group": "Графика",
     "title": "Упростить визуальные эффекты",
     "what": "Отключает анимации окон и панели задач, оставляя сглаживание шрифтов и миниатюры.",
@@ -893,10 +729,6 @@
       { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "UserPreferencesMask", "value": [144,18,3,128,16,0,0,0], "valueType": "Binary" },
       { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop\\WindowMetrics", "name": "MinAnimate", "value": "0", "valueType": "String" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarAnimations", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects", "name": "VisualFXSetting", "value": 3 },
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarAnimations", "value": 0 }
     ]
   },
   {
@@ -910,13 +742,6 @@
     "risk": "low",
     "needs": "admin",
     "steps": [
-      { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\Microsoft Compatibility Appraiser" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\Consolidator" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\UsbCeip" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Autochk\\Proxy" }
-    ],
-    "verify": [
       { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\Microsoft Compatibility Appraiser" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\Consolidator" },
@@ -937,9 +762,6 @@
     "needs": "admin",
     "steps": [
       { "type": "service", "name": "SysMain", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "SysMain", "startType": "Disabled" }
     ]
   },
   {
@@ -955,10 +777,6 @@
     "steps": [
       { "type": "service", "name": "DiagTrack", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "dmwappushservice", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "DiagTrack", "startType": "Disabled" },
-      { "type": "service", "name": "dmwappushservice", "startType": "Disabled" }
     ]
   },
   {
@@ -975,11 +793,6 @@
       { "type": "service", "name": "XblAuthManager", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "XblGameSave", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "XboxNetApiSvc", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "XblAuthManager", "startType": "Disabled" },
-      { "type": "service", "name": "XblGameSave", "startType": "Disabled" },
-      { "type": "service", "name": "XboxNetApiSvc", "startType": "Disabled" }
     ]
   },
   {
@@ -995,9 +808,6 @@
     "needs": "admin",
     "steps": [
       { "type": "service", "name": "WSearch", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "WSearch", "startType": "Disabled" }
     ]
   },
   {
@@ -1015,9 +825,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer", "name": "DisableSearchBoxSuggestions", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "DisableSearchBoxSuggestions", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "BingSearchEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer", "name": "DisableSearchBoxSuggestions", "value": 1 }
     ]
   },
   {
@@ -1035,9 +842,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCortana", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCloudSearch", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCortanaAboveLock", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCortana", "value": 0 }
     ]
   },
   {
@@ -1054,10 +858,6 @@
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableSoftLanding", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "value": 1 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableSoftLanding", "value": 1 }
     ]
   },
   {
@@ -1075,9 +875,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "name": "EnableActivityFeed", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "name": "PublishUserActivities", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "name": "UploadUserActivities", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "name": "EnableActivityFeed", "value": 0 }
     ]
   },
   {
@@ -1096,10 +893,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\InputPersonalization", "name": "RestrictImplicitTextCollection", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\HandwritingErrorReports", "name": "PreventHandwritingErrorReports", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\TabletPC", "name": "PreventHandwritingDataSharing", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\InputPersonalization", "name": "RestrictImplicitTextCollection", "value": 1 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\InputPersonalization", "name": "RestrictImplicitInkCollection", "value": 1 }
     ]
   },
   {
@@ -1115,10 +908,6 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\SOFTWARE\\Microsoft\\Siuf\\Rules", "name": "NumberOfSIUFInPeriod", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "DoNotShowFeedbackNotifications", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "DoNotShowFeedbackNotifications", "value": 1 },
-      { "type": "reg", "path": "HKCU:\\SOFTWARE\\Microsoft\\Siuf\\Rules", "name": "NumberOfSIUFInPeriod", "value": 0 }
     ]
   },
   {
@@ -1135,9 +924,6 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_TrackProgs", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Control Panel\\International\\User Profile", "name": "HttpAcceptLanguageOptOut", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_TrackProgs", "value": 0 }
     ]
   },
   {
@@ -1154,10 +940,6 @@
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "BackgroundModeEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "StartupBoostEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "BackgroundModeEnabled", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "StartupBoostEnabled", "value": 0 }
     ]
   },
   {
@@ -1175,10 +957,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "DiagnosticData", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "MetricsReportingEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "UserFeedbackAllowed", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "DiagnosticData", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "UserFeedbackAllowed", "value": 0 }
     ]
   },
   {
@@ -1196,10 +974,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "AITEnable", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "DisableInventory", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "DisableUAR", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "AITEnable", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "DisableInventory", "value": 1 }
     ]
   },
   {
@@ -1216,9 +990,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "AllowDeviceNameInTelemetry", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "AllowDesktopAnalyticsProcessing", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "MicrosoftEdgeDataOptIn", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "AllowDeviceNameInTelemetry", "value": 0 }
     ]
   },
   {
@@ -1234,9 +1005,6 @@
     "source": "privacy.sexy",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting", "name": "Disabled", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting", "name": "Disabled", "value": 1 }
     ]
   },
   {
@@ -1258,10 +1026,6 @@
       { "type": "task", "path": "\\Microsoft\\Windows\\Device Information\\Device" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClient" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClientOnScenarioDownload" }
-    ],
-    "verify": [
-      { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\StartupAppTask" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClient" }
     ]
   },
   {
@@ -1278,9 +1042,6 @@
     "source": "privacy.sexy",
     "steps": [
       { "type": "service", "name": "diagnosticshub.standardcollector.service", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "diagnosticshub.standardcollector.service", "startType": "Disabled" }
     ]
   },
   {
@@ -1376,10 +1137,6 @@
       { "type": "devreg", "target": "net", "ndi": true, "name": "*NicAutoPowerSaver", "value": "0", "valueType": "String" },
       { "type": "devreg", "target": "net", "ndi": true, "name": "AutoPowerSaveModeEnabled", "value": "0", "valueType": "String" },
       { "type": "devreg", "target": "net", "ndi": true, "name": "EnableDynamicPowerGating", "value": "0", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "net", "ndi": true, "name": "*EEE", "value": "0" },
-      { "type": "devreg", "target": "net", "ndi": true, "name": "EEELinkAdvertisement", "value": "0" }
     ]
   },
   {
@@ -1395,9 +1152,6 @@
     "steps": [
       { "type": "devreg", "target": "net", "ndi": true, "name": "*LsoV2IPv4", "value": "0", "valueType": "String" },
       { "type": "devreg", "target": "net", "ndi": true, "name": "*LsoV2IPv6", "value": "0", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "net", "ndi": true, "name": "*LsoV2IPv4", "value": "0" }
     ]
   },
   {
@@ -1412,9 +1166,6 @@
     "needs": "admin",
     "note": "Действует после перезагрузки. Если пропал интернет — откатите настройку в Nolagi и перезагрузите ПК.",
     "steps": [
-      { "type": "devreg", "target": "pcinet", "sub": "Interrupt Management\\MessageSignaledInterruptProperties", "name": "MSISupported", "value": 1 }
-    ],
-    "verify": [
       { "type": "devreg", "target": "pcinet", "sub": "Interrupt Management\\MessageSignaledInterruptProperties", "name": "MSISupported", "value": 1 }
     ]
   },
@@ -1435,10 +1186,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceInstall\\Settings", "name": "DisableSendRequestAdditionalSoftwareToWER", "value": 1, "valueType": "DWord" },
       { "type": "service", "name": "WerSvc", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "wercplsupport", "startType": "Disabled", "stop": true },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Windows Error Reporting\\QueueReporting" }
-    ],
-    "verify": [
-      { "type": "service", "name": "WerSvc", "startType": "Disabled" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Windows Error Reporting\\QueueReporting" }
     ]
   },
@@ -1461,10 +1208,6 @@
       { "type": "task", "path": "\\Microsoft\\Windows\\Windows Media Sharing\\UpdateLibrary" },
       { "type": "task", "path": "\\Microsoft\\Windows\\Shell\\FamilySafetyMonitor" },
       { "type": "task", "path": "\\Microsoft\\Windows\\DiskFootprint\\Diagnostics" }
-    ],
-    "verify": [
-      { "type": "task", "path": "\\Microsoft\\Windows\\Maintenance\\WinSAT" },
-      { "type": "task", "path": "\\Microsoft\\Windows\\Maps\\MapsToastTask" }
     ]
   },
   {
@@ -1486,10 +1229,6 @@
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "RMEnableEventTracer", "value": 0 },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\NVIDIA Corporation\\NvControlPanel2\\Client", "name": "OptInOrOutPreference", "value": 0, "valueType": "DWord" },
       { "type": "service", "name": "FvSvc", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "RMNvLog", "value": 0 },
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\NVIDIA Corporation\\NvControlPanel2\\Client", "name": "OptInOrOutPreference", "value": 0 }
     ]
   },
   {
@@ -1511,9 +1250,6 @@
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "PowerMizerLevel", "value": 1 },
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "PowerMizerLevelAC", "value": 1 },
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "PerfLevelSrc", "value": 8738 }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "DisableDynamicPstate", "value": 1 }
     ]
   },
   {
@@ -1530,9 +1266,6 @@
     "note": "Действует после перезагрузки. Если после неё чёрный экран — загрузитесь в безопасный режим и откатите Nolagi.",
     "steps": [
       { "type": "devreg", "target": "pcidisplay", "vendor": "NVIDIA", "sub": "Interrupt Management\\MessageSignaledInterruptProperties", "name": "MSISupported", "value": 1 }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "pcidisplay", "vendor": "NVIDIA", "sub": "Interrupt Management\\MessageSignaledInterruptProperties", "name": "MSISupported", "value": 1 }
     ]
   },
   {
@@ -1546,9 +1279,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "name": "NtfsDisableLastAccessUpdate", "value": -2147483647, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "name": "NtfsDisableLastAccessUpdate", "value": -2147483647 }
     ]
   },
   {
@@ -1563,9 +1293,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "name": "NtfsDisable8dot3NameCreation", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "name": "NtfsDisable8dot3NameCreation", "value": 1 }
     ]
   },
   {
@@ -1582,9 +1309,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat", "name": "DisablePCA", "value": 1, "valueType": "DWord" },
       { "type": "service", "name": "PcaSvc", "startType": "Disabled", "stop": true },
       { "type": "task", "path": "\\Microsoft\\Windows\\Application Experience\\PcaPatchDbTask" }
-    ],
-    "verify": [
-      { "type": "service", "name": "PcaSvc", "startType": "Disabled" }
     ]
   },
   {
@@ -1604,10 +1328,6 @@
       { "type": "service", "name": "SEMgrSvc", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "AxInstSV", "startType": "Disabled", "stop": true },
       { "type": "service", "name": "upnphost", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "lfsvc", "startType": "Disabled" },
-      { "type": "service", "name": "PhoneSvc", "startType": "Disabled" }
     ]
   },
   {
@@ -1636,10 +1356,6 @@
       { "type": "service", "name": "Fax", "startType": "Manual" },
       { "type": "service", "name": "RetailDemo", "startType": "Manual" },
       { "type": "service", "name": "RemoteRegistry", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "DusmSvc", "startType": "Manual" },
-      { "type": "service", "name": "MapsBroker", "startType": "Manual" }
     ]
   },
   {
@@ -1653,9 +1369,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "value": 1 }
     ]
   },
   {
@@ -1671,9 +1384,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location", "name": "Value", "value": "Deny", "valueType": "String" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}", "name": "SensorPermissionState", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\Maps", "name": "AutoUpdateEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location", "name": "Value", "value": "Deny" }
     ]
   },
   {
@@ -1687,9 +1397,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager", "name": "DisableWpbtExecution", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager", "name": "DisableWpbtExecution", "value": 1 }
     ]
   },
   {
@@ -1705,9 +1412,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "name": "BackgroundModeEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "name": "StartupBoostEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "name": "BackgroundModeEnabled", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "name": "BackgroundModeEnabled", "value": 0 }
     ]
   },
   {
@@ -1723,9 +1427,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "HubsSidebarEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "WebWidgetAllowed", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "WebWidgetIsEnabledOnStartup", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "name": "HubsSidebarEnabled", "value": 0 }
     ]
   },
   {
@@ -1741,9 +1442,6 @@
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "name": "AllowGameDVR", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "HistoricalCaptureEnabled", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\GameBar", "name": "ShowStartupPanel", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "name": "AllowGameDVR", "value": 0 }
     ]
   },
   {
@@ -1760,9 +1458,6 @@
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "DisallowShaking", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_NotifyNewApps", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "EnableBalloonTips", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "MenuShowDelay", "value": "100" }
     ]
   },
   {
@@ -1778,15 +1473,13 @@
     "note": "Заработает после перезапуска проводника или повторного входа в Windows.",
     "steps": [
       { "type": "reg", "path": "HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32", "name": "", "value": "", "valueType": "String" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32", "name": "", "value": "" }
     ]
   },
   {
     "id": "cs2.priority.high",
     "group": "CS2",
     "expert": true,
+    "requires": {"cs2": true},
     "title": "CS2 всегда с высоким приоритетом процессора",
     "what": "Windows запускает cs2.exe сразу с приоритетом «Высокий» (как правило в Process Lasso, но без программы в фоне).",
     "effect": "Фоновые программы реже отнимают процессор у игры: меньше редких просадок, когда в фоне Discord, браузер или обновления. На мощном ПК с пустым фоном разницы почти нет.",
@@ -1796,9 +1489,6 @@
     "note": "Действует при следующем запуске CS2. Приоритет «Реального времени» Nolagi не ставит — он вешает систему.",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\cs2.exe\\PerfOptions", "name": "CpuPriorityClass", "value": 3, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\cs2.exe\\PerfOptions", "name": "CpuPriorityClass", "value": 3 }
     ]
   },
   {
@@ -1813,9 +1503,6 @@
     "needs": "admin",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl", "name": "Win32PrioritySeparation", "value": 38, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl", "name": "Win32PrioritySeparation", "value": 38 }
     ]
   },
   {
@@ -1845,9 +1532,6 @@
     "steps": [
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "RmDisableHdcp22", "value": 1 },
       { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "RMHdcpKeyglobZero", "value": 1 }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "display", "vendor": "NVIDIA", "name": "RmDisableHdcp22", "value": 1 }
     ]
   },
   {
@@ -1866,9 +1550,6 @@
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Parameters", "name": "DisablePreemption", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Parameters", "name": "DisableCudaContextPreemption", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Scheduler", "name": "EnablePreemption", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Parameters", "name": "DisablePreemption", "value": 1 }
     ]
   },
   {
@@ -1886,9 +1567,6 @@
     "steps": [
       { "type": "devreg", "target": "pcidisplay", "vendor": "NVIDIA", "sub": "Interrupt Management\\Affinity Policy", "name": "DevicePolicy", "value": 4 },
       { "type": "devreg", "target": "pcidisplay", "vendor": "NVIDIA", "sub": "Interrupt Management\\Affinity Policy", "name": "AssignmentSetOverride", "value": [4, 0, 0, 0, 0, 0, 0, 0], "valueType": "Binary" }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "pcidisplay", "vendor": "NVIDIA", "sub": "Interrupt Management\\Affinity Policy", "name": "DevicePolicy", "value": 4 }
     ]
   },
   {
@@ -1908,9 +1586,6 @@
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel", "name": "ThreadDpcEnable", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\csrss.exe\\PerfOptions", "name": "CpuPriorityClass", "value": 4, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\csrss.exe\\PerfOptions", "name": "IoPriority", "value": 3, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel", "name": "GlobalTimerResolutionRequests", "value": 1 }
     ]
   },
   {
@@ -1927,9 +1602,6 @@
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", "name": "DisablePagingExecutive", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", "name": "DisablePageCombining", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", "name": "DisablePagingExecutive", "value": 1 }
     ]
   },
   {
@@ -1945,9 +1617,6 @@
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", "name": "EnablePrefetcher", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", "name": "EnableSuperfetch", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", "name": "EnablePrefetcher", "value": 0 }
     ]
   },
   {
@@ -1963,9 +1632,6 @@
     "steps": [
       { "type": "devreg", "target": "tcpif", "name": "TcpAckFrequency", "value": 1 },
       { "type": "devreg", "target": "tcpif", "name": "TCPNoDelay", "value": 1 }
-    ],
-    "verify": [
-      { "type": "devreg", "target": "tcpif", "name": "TcpAckFrequency", "value": 1 }
     ]
   },
   {
@@ -1982,9 +1648,6 @@
     "steps": [
       { "type": "service", "name": "NetBT", "startType": "Disabled" },
       { "type": "service", "name": "lmhosts", "startType": "Disabled", "stop": true }
-    ],
-    "verify": [
-      { "type": "service", "name": "NetBT", "startType": "Disabled" }
     ]
   },
   {
@@ -2002,9 +1665,6 @@
       { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_FSEBehavior", "value": 2, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_HonorUserFSEBehaviorMode", "value": 1, "valueType": "DWord" },
       { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_DXGIHonorFSEWindowsCompatible", "value": 1, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKCU:\\System\\GameConfigStore", "name": "GameDVR_FSEBehaviorMode", "value": 2 }
     ]
   },
   {
@@ -2021,9 +1681,6 @@
     "note": "Действует после перезагрузки. Только для стандартного драйвера stornvme.",
     "steps": [
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\stornvme\\Parameters\\Device", "name": "IdlePowerMode", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\stornvme\\Parameters\\Device", "name": "IdlePowerMode", "value": 0 }
     ]
   },
   {
@@ -2042,9 +1699,6 @@
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power", "name": "PowerWatchdogPoCalloutTimeoutMsec", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power", "name": "PowerWatchdogPowerOnGdiTimeoutMsec", "value": 0, "valueType": "DWord" },
       { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power", "name": "PowerWatchdogRequestQueueTimeoutMsec", "value": 0, "valueType": "DWord" }
-    ],
-    "verify": [
-      { "type": "reg", "path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power", "name": "PowerWatchdogPoCalloutTimeoutMsec", "value": 0 }
     ]
   },
   {

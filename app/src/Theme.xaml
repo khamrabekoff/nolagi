@@ -7,6 +7,7 @@
   <SolidColorBrush x:Key="Txt" Color="#1A1A1A"/>
   <SolidColorBrush x:Key="Mut" Color="#616161"/>
   <SolidColorBrush x:Key="Acc" Color="#0067C0"/>
+  <SolidColorBrush x:Key="Fill" Color="#0067C0"/>
   <SolidColorBrush x:Key="AccHover" Color="#1975C5"/>
   <SolidColorBrush x:Key="AccSoft" Color="#E5F0FA"/>
   <SolidColorBrush x:Key="Ok" Color="#0F7B0F"/>
@@ -35,10 +36,10 @@
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="b" Property="Background" Value="#EAEAEA"/>
+              <Setter TargetName="b" Property="Background" Value="{StaticResource Bg}"/>
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="b" Property="Background" Value="#E6E6E6"/>
+              <Setter TargetName="b" Property="Background" Value="{StaticResource AccSoft}"/>
               <Setter TargetName="pill" Property="Visibility" Value="Visible"/>
             </Trigger>
           </ControlTemplate.Triggers>
@@ -51,9 +52,9 @@
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="Padding" Value="16,7"/>
-    <Setter Property="Background" Value="#FBFBFB"/>
+    <Setter Property="Background" Value="{StaticResource Card}"/>
     <Setter Property="Foreground" Value="{StaticResource Txt}"/>
-    <Setter Property="BorderBrush" Value="#D6D6D6"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
@@ -78,8 +79,8 @@
   </Style>
 
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Btn}">
-    <Setter Property="Background" Value="{StaticResource Acc}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource Acc}"/>
+    <Setter Property="Background" Value="{StaticResource Fill}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Fill}"/>
     <Setter Property="Foreground" Value="White"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
@@ -111,6 +112,7 @@
 
   <!-- Windows 11 style checkbox -->
   <Style x:Key="Chk" TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{StaticResource Txt}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Template">
@@ -118,7 +120,7 @@
         <ControlTemplate TargetType="CheckBox">
           <StackPanel Orientation="Horizontal" Background="Transparent">
             <Border x:Name="box" Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                    BorderBrush="#8A8A8A" Background="White">
+                    BorderBrush="#8A8A8A" Background="{StaticResource Card}">
               <Grid>
                 <Path x:Name="tick" Data="M 4,10 L 8,14 L 16,5" Stroke="White" StrokeThickness="2"
                       Visibility="Collapsed" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -151,13 +153,14 @@
   </Style>
 
   <Style x:Key="Search" TargetType="TextBox">
+    <Setter Property="Foreground" Value="{StaticResource Txt}"/>
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="Padding" Value="8,6"/>
-    <Setter Property="BorderBrush" Value="#D6D6D6"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
-          <Border CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Background="White">
+          <Border CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Background="{StaticResource Card}">
             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
           </Border>
         </ControlTemplate>
@@ -172,7 +175,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="ProgressBar">
           <Grid>
-            <Border x:Name="PART_Track" CornerRadius="3" Background="#E0E0E0"/>
+            <Border x:Name="PART_Track" CornerRadius="3" Background="{StaticResource Line}"/>
             <Border x:Name="PART_Indicator" CornerRadius="3" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left"/>
           </Grid>
         </ControlTemplate>

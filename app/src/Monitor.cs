@@ -32,6 +32,12 @@ namespace Pckit
         }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
 
+        public static double AvailableGb()
+        {
+            var m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            return GlobalMemoryStatusEx(ref m) ? m.ullAvailPhys / 1073741824.0 : -1;
+        }
+
         // Job-объект «убить вместе с нами»: если Nolagi упадёт или его закроют через диспетчер задач, Windows сама завершит nvidia-smi
         [StructLayout(LayoutKind.Sequential)]
         struct JOBOBJECT_BASIC_LIMIT_INFORMATION

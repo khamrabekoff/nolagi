@@ -132,6 +132,10 @@ namespace Pckit
         OverlayWindow fpsOverlay;
         DispatcherTimer anyTimer;
         FpsRun anyLast, anyPrev;
+        string[] recordingSettings;
+        string sceneLabel = "", recordingScene = "";
+        readonly List<LoadSample> loadSamples = new List<LoadSample>();
+        bool historyUnavailable;
         string anyError;
         TextBlock anyLiveText;
         Button anyRecBtn;
@@ -245,20 +249,34 @@ namespace Pckit
                 ReleaseTrackerIfIdle();
                 if (run == null || run.Frames < 30)
                 {
-                    anyError = "Кадров почти нет. Запись идёт по игре в активном окне: переключитесь в игру после старта записи. Игры в эксклюзивном полноэкранном режиме тоже считаются, а вот видеоплееры и браузер — нет.";
+                    anyError = "Кадров почти нет. Запись идёт по игре в активном окне: переключитесь в игру после старта записи. Проверьте, видит ли Nolagi игру в оверлее.";
                     if (fpsOverlay != null) { fpsOverlay.Flash("кадров нет — замер не сохранён", false); flashUntil = DateTime.Now.AddSeconds(4); }
                 }
                 else
                 {
-                    anyPrev = LoadRuns().FirstOrDefault(r => r.Game.Equals(run.Game, StringComparison.OrdinalIgnoreCase));
+                    run.Scene = recordingScene;
+                    run.Settings = recordingSettings;
+                    run.LoadSummary = LoadSample.Describe(run, loadSamples);
                     anyLast = run;
-                    SaveRun(run);
-                    if (fpsOverlay != null) { fpsOverlay.Flash("Замер сохранён: " + Math.Round(run.Avg) + " FPS, 1% low " + Math.Round(run.Low1), true); flashUntil = DateTime.Now.AddSeconds(5); }
+                    var runs = LoadRuns();
+                    anyPrev = RunHistory.Reference(run, runs);
+                    runs.Insert(0, run);
+                    bool saved = SaveRuns(runs);
+                    if (fpsOverlay != null)
+                    {
+                        fpsOverlay.Flash(saved ? "Замер сохранён: " + Math.Round(run.Avg) + " FPS, 1% low " + Math.Round(run.Low1) : "Не удалось сохранить замер", saved);
+                        flashUntil = DateTime.Now.AddSeconds(5);
+                    }
                 }
             }
             else
             {
                 if (!EnsureTracker()) { if (FpsPageOpen) RenderFpsIdle(); return; }
+                recordingScene = sceneLabel.Trim();
+                recordingSettings = items.Count == 0 ? null : items.Where(i => i.Applied).Select(i => i.Id).ToArray();
+                loadSamples.Clear();
+                cpuTotal = 0;
+                CpuLoad();
                 tracker.BeginRecording();
             }
             if (FpsPageOpen) RenderFpsIdle();
@@ -282,11 +300,15 @@ namespace Pckit
             if (tracker == null) return;
             tracker.FollowForeground();
             var live = tracker.Live();
-            if (++gpuTick % 2 == 0 || gpuLast == null)
+            if (++gpuTick % 2 == 0 || gpuTick == 1)
             {
                 var g = new MonSample();
                 gpuLast = Nvml.Read(g) ? g : null;
                 cpuLast = CpuLoad();
+                if (tracker.Recording && loadSamples.Count < 14400)
+                    loadSamples.Add(new LoadSample { Tick = System.Diagnostics.Stopwatch.GetTimestamp(), Cpu = cpuLast,
+                        Gpu = gpuLast == null ? -1 : gpuLast.GpuLoad, Temperature = gpuLast == null ? -1 : gpuLast.GpuTemp,
+                        AvailableGb = LiveMonitor.AvailableGb() });
             }
             if (fpsOverlay != null && DateTime.Now > flashUntil) fpsOverlay.Update(live, gpuLast, cpuLast, tracker.Recording, tracker.RecordedFor, tracker.TargetWindow);
             if (anyLiveText != null && FpsPageOpen)
@@ -309,37 +331,35 @@ namespace Pckit
 
         List<FpsRun> LoadRuns()
         {
-            var list = new List<FpsRun>();
-            try
-            {
-                if (!File.Exists(RunsPath)) return list;
-                var d = J.Parse(File.ReadAllText(RunsPath, Encoding.UTF8));
-                foreach (var r in J.A(d, "runs"))
-                {
-                    DateTime at;
-                    DateTime.TryParse(J.S(r, "at"), CultureInfo.InvariantCulture, DateTimeStyles.None, out at);
-                    list.Add(new FpsRun { Game = J.S(r, "game"), At = at, Seconds = J.N(r, "sec"), Avg = J.N(r, "avg"), Low1 = J.N(r, "low1"), Low01 = J.N(r, "low01"), Frames = (int)J.N(r, "frames") });
-                }
-            }
-            catch { }
-            return list;
+            try { var list = RunHistory.Read(RunsPath); historyUnavailable = false; return list; }
+            catch { historyUnavailable = true; return new List<FpsRun>(); }
         }
 
-        void SaveRun(FpsRun run)
+        bool SaveRuns(List<FpsRun> list)
         {
-            try
+            if (historyUnavailable) return false;
+            try { RunHistory.Save(RunsPath, list); return true; }
+            catch { anyError = "Не удалось записать историю замеров. Проверьте свободное место и доступ к папке Nolagi."; return false; }
+        }
+
+        void PinRun(FpsRun run)
+        {
+            var list = LoadRuns();
+            var match = list.FirstOrDefault(r => r.At == run.At && r.Game == run.Game && r.Source == run.Source);
+            if (match == null) anyError = "Замер не найден в истории.";
+            else
             {
-                var list = LoadRuns();
-                list.Insert(0, run);
-                var arr = list.Take(50).Select(r => (object)new Dictionary<string, object>
+                bool pin = !match.Baseline;
+                foreach (var r in list.Where(r => RunHistory.SameScene(r, match)))
+                    r.Baseline = pin && r == match;
+                if (SaveRuns(list) && anyLast != null)
                 {
-                    { "game", r.Game }, { "at", r.At.ToString("s", CultureInfo.InvariantCulture) }, { "sec", r.Seconds },
-                    { "avg", Math.Round(r.Avg, 1) }, { "low1", Math.Round(r.Low1, 1) }, { "low01", Math.Round(r.Low01, 1) }, { "frames", r.Frames }
-                }).ToArray();
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(RunsPath));
-                File.WriteAllText(RunsPath, J.Write(new Dictionary<string, object> { { "runs", arr } }), new UTF8Encoding(false));
+                    var saved = list.FirstOrDefault(r => r.At == anyLast.At && r.Game == anyLast.Game);
+                    if (saved != null) anyLast.Baseline = saved.Baseline;
+                    anyPrev = RunHistory.Reference(anyLast, list);
+                }
             }
-            catch { }
+            RenderFpsIdle();
         }
 
         // ---------------------------------------------------------------- карточки на вкладке «Замер FPS»
@@ -349,8 +369,8 @@ namespace Pckit
         Border AnyGameCard()
         {
             var c = new StackPanel();
-            c.Children.Add(T("Любая игра", 16, "Txt", FontWeights.SemiBold));
-            var intro = T("Nolagi считает кадры через Windows, как PresentMon: в игру ничего не внедряется, античиты (FACEIT, VAC) это не трогает.", 13.5, "Mut");
+            c.Children.Add(T("Замер в игре", 16, "Txt", FontWeights.SemiBold));
+            var intro = T("Nolagi измеряет интервалы между событиями игры в Windows. Они могут отличаться от того, что показывает монитор. Замеры хранятся только на этом ПК.", 13.5, "Mut");
             intro.Margin = new Thickness(0, 4, 0, 12);
             c.Children.Add(intro);
             if (hotkeyProblem != null)
@@ -377,13 +397,18 @@ namespace Pckit
 
             // запись
             bool recOn = tracker != null && tracker.Recording;
-            var recHead = T("Замер в своей игре", 14, "Txt", FontWeights.SemiBold);
+            var recHead = T("Как сравнить плавность", 14, "Txt", FontWeights.SemiBold);
             recHead.Margin = new Thickness(0, 16, 0, 2);
             c.Children.Add(recHead);
-            c.Children.Add(T("Нажмите «Начать запись», переключитесь в игру и играйте 1–3 минуты в одном и том же месте. Остановить — Ctrl+F11 прямо в игре. Сравнивайте замеры до и после настроек.", 13.5, "Mut"));
+            c.Children.Add(T("Нажмите «Начать запись», переключитесь в игру и играйте 1–3 минуты в одном и том же месте. Остановить — Ctrl+F11 прямо в игре. Закрепите замер, измените одну настройку и повторите маршрут. Чем выше 1% low, тем короче задержки среди самых медленных кадров.", 13.5, "Mut"));
             var hkNote = T("Ctrl+F11 и Ctrl+F12 работают, пока включён оверлей или идёт запись — в остальное время Nolagi их не занимает. Если оверлей включён, Ctrl+F11 в игре и начинает, и останавливает запись.", 12, "Mut");
             hkNote.Margin = new Thickness(0, 6, 0, 0);
             c.Children.Add(hkNote);
+            c.Children.Add(T("Сцена или маршрут (необязательно). Для сравнения используйте одинаковое название.", 12.5, "Mut"));
+            var scene = new TextBox { Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
+                Width = 300, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0) };
+            scene.TextChanged += (sender, args) => sceneLabel = scene.Text;
+            c.Children.Add(scene);
             anyRecBtn = Btn(recOn ? "Остановить запись" : "Начать запись   (Ctrl+F11)", recOn ? "Danger" : "Primary");
             anyRecBtn.HorizontalAlignment = HorizontalAlignment.Left;
             anyRecBtn.Margin = new Thickness(0, 10, 0, 0);
@@ -392,7 +417,7 @@ namespace Pckit
             anyLiveText = T(tracker == null ? "" : "…", 13, "Acc");
             anyLiveText.Margin = new Thickness(0, 8, 0, 0);
             c.Children.Add(anyLiveText);
-            var note = T("Оверлей виден в режиме «Окно без рамки» / «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows его прячет, но запись замера работает всегда.", 12, "Mut");
+            var note = T("Оверлей виден в режиме «Окно без рамки» / «Полноэкранный в окне». В эксклюзивном полноэкранном режиме Windows его прячет, запись зависит от поддержки игры.", 12, "Mut");
             note.Margin = new Thickness(0, 10, 0, 0);
             c.Children.Add(note);
             var card = Card(c);
@@ -403,22 +428,82 @@ namespace Pckit
         Border AnyResultCard(FpsRun run, FpsRun prev)
         {
             var c = new StackPanel();
-            c.Children.Add(T("Результат · " + run.Game + " · " + FormatSec(run.Seconds), 13, "Mut"));
+            c.Children.Add(T("Результат · " + run.Game + " · " + run.At.ToString("dd.MM HH:mm") + " · " + FormatSec(run.Seconds), 13, "Mut"));
             var nums = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             nums.Children.Add(Metric("Средний FPS", run.Avg, prev == null ? (double?)null : prev.Avg));
             nums.Children.Add(Metric("1% low", run.Low1, prev == null ? (double?)null : prev.Low1));
-            nums.Children.Add(Metric("0.1% low", run.Low01, prev == null || prev.Low01 <= 0 ? (double?)null : prev.Low01));
+            if (run.Frames >= 1000) nums.Children.Add(Metric("0.1% low", run.Low01, prev == null || prev.Low01 <= 0 ? (double?)null : prev.Low01));
             c.Children.Add(nums);
             if (run.PerSecond.Length >= 3) c.Children.Add(FpsChart(run.PerSecond));
-            string hint = prev == null ? "Первый замер в этой игре. Примените настройки и повторите в том же месте — увидите разницу."
-                                       : "Стрелки — разница с прошлым замером в этой игре (" + When(prev.At.ToString("s", CultureInfo.InvariantCulture)) + ").";
-            if (run.Avg > 0 && run.Low1 / run.Avg < 0.4) hint += " 1% low меньше 40% от среднего — кадры идут неровно (микрофризы).";
-            if (run.MaxFrameMs > 100) hint += " Самый долгий кадр — " + Math.Round(run.MaxFrameMs) + " мс: был заметный фриз.";
-            var h = T(hint, 13, "Mut"); h.Margin = new Thickness(0, 10, 0, 0);
-            c.Children.Add(h);
+            if (run.Source.Length > 0)
+            {
+                c.Children.Add(T(run.Source + "   ·   " + run.Frames + " кадров   ·   Интервалы от 50 мс: " + run.LongIntervals
+                    + "   ·   Максимум " + run.MaxFrameMs.ToString("0.0") + " мс", 12.5, "Mut"));
+            }
+            if (prev != null)
+            {
+                c.Children.Add(T((prev.Baseline ? "Закреплённый замер" : "Предыдущий замер") + " · " + prev.At.ToString("dd.MM HH:mm")
+                    + " · " + FormatSec(prev.Seconds) + " · " + Math.Round(prev.Avg) + " FPS · 1% low " + Math.Round(prev.Low1), 13, "Mut"));
+                if (run.Settings != null && prev.Settings != null)
+                {
+                    var changes = run.Settings.Except(prev.Settings).Select(id => "+ " + SettingName(id))
+                        .Concat(prev.Settings.Except(run.Settings).Select(id => "− " + SettingName(id))).ToList();
+                    if (changes.Count > 0)
+                    {
+                        var diff = new Expander { Header = "Изменения по последней проверке Nolagi · " + changes.Count,
+                            Content = T(string.Join("\n", changes), 13, "Mut"), Margin = new Thickness(0, 8, 0, 2) };
+                        c.Children.Add(diff);
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(run.LoadSummary))
+            {
+                var load = T(run.LoadSummary, 13, "Mut");
+                load.Margin = new Thickness(0, 8, 0, 0);
+                load.ToolTip = "Нагрузка всего ПК за время замера. Данные GPU доступны через NVIDIA NVML. Показатели сами по себе не устанавливают причину просадок.";
+                c.Children.Add(load);
+            }
+            if (prev != null && (run.Low1 <= prev.Low1 * 0.95 || run.Avg <= prev.Avg * 0.97)
+                && prev.Settings != null && run.Settings != null)
+            {
+                var added = run.Settings.Except(prev.Settings).ToList();
+                var candidates = items.Where(i => added.Contains(i.Id) && i.Undoable && i.Applied).ToList();
+                if (candidates.Count > 0)
+                {
+                    var review = Btn("Проверить для отката · " + candidates.Count, "Link");
+                    review.HorizontalAlignment = HorizontalAlignment.Left;
+                    review.Click += async (sender, args) =>
+                    {
+                        navSet.IsChecked = true;
+                        curSection = UndoFilter;
+                        search.Text = "";
+                        ApplyFilter();
+                        if (ReviewChanges(candidates, true))
+                            await RunWithOverlay("Откатываю настройки", "undo", candidates.Select(i => i.Id).ToList());
+                    };
+                    c.Children.Add(review);
+                }
+            }
+            var summary = T(RunHistory.Summary(run, prev), 14, prev != null && run.Low1 <= prev.Low1 * 0.95 ? "Warn" : "Txt", FontWeights.SemiBold);
+            summary.Margin = new Thickness(0, 10, 0, 4);
+            c.Children.Add(summary);
+            if (prev != null) c.Children.Add(T("Пороги сравнения ориентировочные. Сцена, прогрев и фоновые задачи тоже влияют на результат.", 12, "Mut"));
+            if (RunHistory.Ready(run))
+            {
+                var pin = Btn(run.Baseline ? "Снять закрепление" : "Использовать как исходный замер", "Link");
+                pin.HorizontalAlignment = HorizontalAlignment.Left;
+                pin.Click += (sender, args) => PinRun(run);
+                c.Children.Add(pin);
+            }
             var card = Card(c);
             card.Margin = new Thickness(0, 0, 0, 12);
             return card;
+        }
+
+        string SettingName(string id)
+        {
+            var item = items.FirstOrDefault(i => i.Id == id);
+            return item == null ? id : item.Title;
         }
 
         static string FormatSec(double s)
@@ -454,21 +539,31 @@ namespace Pckit
             var c = new StackPanel();
             c.Children.Add(T("Прошлые замеры в играх", 15, "Txt", FontWeights.SemiBold));
             var g = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-            foreach (var w in new[] { 1.6, 1.2, 0.8, 0.8, 0.8 }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) });
+            foreach (var w in new[] { 1.6, 1.2, 0.8, 0.8, 0.8, 1.1 }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) });
             Action<int, string[], string> addRow = (r, cells, color) =>
             {
                 g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 for (int i = 0; i < cells.Length; i++)
                 {
-                    var tb = new TextBlock { Text = cells[i], FontSize = 13, Foreground = Res(color), Margin = new Thickness(0, 4, 8, 4), TextTrimming = TextTrimming.CharacterEllipsis };
+                    var tb = new TextBlock { Text = cells[i], ToolTip = cells[i], FontSize = 13, Foreground = Res(color), Margin = new Thickness(0, 4, 8, 4), TextTrimming = TextTrimming.CharacterEllipsis };
                     Grid.SetRow(tb, r); Grid.SetColumn(tb, i);
                     g.Children.Add(tb);
                 }
             };
-            addRow(0, new[] { "Игра", "Когда", "Средний", "1% low", "Длина" }, "Mut");
+            addRow(0, new[] { "Игра", "Когда", "Средний", "1% low", "Длина", "Сравнение" }, "Mut");
             int row = 1;
-            foreach (var r in runs.Take(12))
-                addRow(row++, new[] { r.Game, When(r.At.ToString("s", CultureInfo.InvariantCulture)), r.Avg.ToString("0", CultureInfo.InvariantCulture), r.Low1.ToString("0", CultureInfo.InvariantCulture), FormatSec(r.Seconds) }, "Txt");
+            foreach (var r in runs.Take(12).Concat(runs.Skip(12).Where(x => x.Baseline)))
+            {
+                addRow(row, new[] { r.Game + (r.Scene.Length > 0 ? " · " + r.Scene : ""), When(r.At.ToString("s", CultureInfo.InvariantCulture)), r.Avg.ToString("0"), r.Low1.ToString("0"), FormatSec(r.Seconds) }, "Txt");
+                if (RunHistory.Ready(r))
+                {
+                    var pin = Btn(r.Baseline ? "Снять" : "Закрепить", "Link");
+                    pin.ToolTip = r.Baseline ? "Снять закрепление" : "Сравнивать следующие замеры этой игры с выбранным";
+                    pin.Click += (sender, args) => PinRun(r);
+                    Grid.SetColumn(pin, 5); Grid.SetRow(pin, row); g.Children.Add(pin);
+                }
+                row++;
+            }
             c.Children.Add(g);
             var card = Card(c);
             card.Margin = new Thickness(0, 12, 0, 0);
@@ -478,15 +573,26 @@ namespace Pckit
         /// Карточки «любой игры» в начало вкладки «Замер FPS».
         void AddAnyGameCards(StackPanel sp)
         {
+            if (anyLast == null)
+            {
+                var runs = LoadRuns();
+                anyLast = runs.FirstOrDefault();
+                anyPrev = RunHistory.Reference(anyLast, runs.Skip(1));
+            }
+            if (historyUnavailable) sp.Children.Add(Note("История не читается. Файл сохранён без изменений, новые замеры пока не записываются.", "Warn", "WarnSoft"));
             if (anyError != null) { sp.Children.Add(Note(anyError, "Bad", "BadSoft")); anyError = null; }
-            if (anyLast != null) sp.Children.Add(AnyResultCard(anyLast, anyPrev));
+            if (anyLast != null && (tracker == null || !tracker.Recording)) sp.Children.Add(AnyResultCard(anyLast, anyPrev));
             sp.Children.Add(AnyGameCard());
         }
 
         void AddAnyHistory(StackPanel sp)
         {
             var runs = LoadRuns();
-            if (runs.Count > 0) sp.Children.Add(AnyHistoryCard(runs));
+            if (runs.Count > 0)
+            {
+                sp.Children.Add(AnalysisCard(runs));
+                sp.Children.Add(AnyHistoryCard(runs));
+            }
         }
     }
 }

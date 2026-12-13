@@ -132,8 +132,8 @@ function Set-PckitDns {
                 for ($i = 1; $i -lt $a.Static.Count; $i++) { $u += (' && netsh interface ipv4 add dnsservers name="{0}" {1} index={2} validate=no' -f $a.Alias, $a.Static[$i], ($i + 1)) }
                 $u
             }
-            Set-DnsClientServerAddress -InterfaceIndex $a.Index -ServerAddresses @($s.Primary, $s.Secondary) -ErrorAction Stop
             if ($Journal) { Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('DNS адаптера {0}' -f $a.Alias) }
+            Set-DnsClientServerAddress -InterfaceIndex $a.Index -ServerAddresses @($s.Primary, $s.Secondary) -ErrorAction Stop
             [void]$done.Add([pscustomobject]@{ Alias = $a.Alias; Ok = $true; Message = '' })
         } catch {
             [void]$done.Add([pscustomobject]@{ Alias = $a.Alias; Ok = $false; Message = $_.Exception.Message })
@@ -145,11 +145,11 @@ function Set-PckitDns {
             foreach ($ip in @($s.Primary, $s.Secondary)) {
                 $cur = Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction Stop
                 if (-not $cur.AutoUpgrade) {
-                    Set-DnsClientDohServerAddress -ServerAddress $ip -AutoUpgrade $true -AllowFallbackToUdp $true -ErrorAction Stop | Out-Null
                     if ($Journal) {
                         Add-PckitCommandTracked -Journal $Journal -Note ('DNS-over-HTTPS для {0}' -f $ip) `
                             -Undo ('powershell -NoProfile -Command "Set-DnsClientDohServerAddress -ServerAddress {0} -AutoUpgrade ${1} -AllowFallbackToUdp ${2}"' -f $ip, ([string]$cur.AutoUpgrade).ToLower(), ([string]$cur.AllowFallbackToUdp).ToLower())
                     }
+                    Set-DnsClientDohServerAddress -ServerAddress $ip -AutoUpgrade $true -AllowFallbackToUdp $true -ErrorAction Stop | Out-Null
                 }
             }
             [void]$done.Add([pscustomobject]@{ Alias = 'DNS-over-HTTPS'; Ok = $true; Message = '' })

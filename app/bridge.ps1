@@ -74,6 +74,7 @@ try {
     }
 
     function Get-ActionRows($actions, $hw, [switch]$Progress) {
+        $PckitReadInventory = New-PckitReadInventory $actions
         $undoable = Get-UndoableIds
         $rows = New-Object System.Collections.ArrayList
         $n = @($actions).Count; $i = 0
@@ -82,7 +83,10 @@ try {
             if ($Progress -and ($i % 5 -eq 1)) { Out-Msg @{ t = 'progress'; i = $i; n = $n; text = [string]$a.title } }
             if ($a.myth) { continue }
             $st = Test-PckitActionState -Action $a
-            if ($st.Status -eq 'unsupported') { continue }
+            if ($st.Status -eq 'unsupported') {
+                if ($Cmd -ne 'undo' -and -not $undoable[[string]$a.id]) { continue }
+                $st = [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Detail = 'только откат после смены версии Windows' }) }
+            }
             $adv = $null
             try { $adv = Get-PckitSmartAdvice -Action $a -Hw $hw } catch { }
             [void]$rows.Add([pscustomobject]@{
@@ -93,12 +97,13 @@ try {
                     effect      = [string]$a.effect
                     level       = [string]$a.effectLevel
                     risk        = [string]$a.risk
-                    danger      = [string]$a.danger
+                    danger      = [bool]$a.danger
                     note        = [string]$a.note
                     expert      = [bool]$a.expert
                     status      = [string]$st.Status
                     notFit      = $(if ($st.Status -eq 'notfit') { [string](@($st.Checks)[0].Detail) } else { '' })
-                    recommended = [bool]($adv -and $adv.Recommended)
+                    checkDetail = ((@($st.Checks) | Where-Object { -not $_.Ok -and $_.Available -and $_.Detail } | Select-Object -First 3 -ExpandProperty Detail) -join '; ')
+                    recommended = [bool]($st.Status -ne 'notfit' -and $adv -and $adv.Recommended)
                     reason      = $(if ($adv) { [string]$adv.Reason } else { '' })
                     undoable    = [bool]$undoable[[string]$a.id]
                 })
@@ -111,6 +116,7 @@ try {
         $journalLock = New-Object System.Threading.Mutex($false, 'Local\NolagiJournal')
         try { [void]$journalLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
     }
+    $script:PckitWriteJournalBeforeChange = $Cmd -in 'startup-off', 'startup-on', 'dns-set', 'prio-set', 'prio-unset'
 
     switch ($Cmd) {
         'scan' {
@@ -142,10 +148,14 @@ try {
             $all = @(Get-PckitActions -Directory $dataDir)
             # no @() around it: the function returns , @(...) and @() would nest the array
             $sel = Sort-PckitActionsPowerFirst -Actions @($all | Where-Object { $want -contains $_.id })
+            if (-not $sel.Count) { throw 'Нет выбранных настроек для применения.' }
             $n = $sel.Count + 1
             Out-Msg @{ t = 'progress'; i = 0; n = $n; text = 'Точка восстановления Windows' }
-            $rp = $null
-            try { $rp = New-PckitRestorePoint -Run } catch { }
+            try { $rp = New-PckitRestorePoint -Run }
+            catch { throw ('Настройки не применены. Ошибка создания точки восстановления Windows: {0}' -f $_.Exception.Message) }
+            if ($rp.Status -notin 'created', 'exists') {
+                throw ('Настройки не применены. Windows не подтвердила точку восстановления. {0}' -f $rp.Message)
+            }
             $i = 0
             foreach ($a in $sel) {
                 $i++
@@ -157,7 +167,10 @@ try {
                     $skips = @($r.Results | Where-Object { $_.Status -eq 'skip' })
                     if ($fails.Count) { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = (($fails | ForEach-Object { $_.Message }) -join '; ') } }
                     # пропуск (службы или задачи нет на этом ПК) — не ошибка: итог решает проверка после применения
-                    elseif ($skips.Count) { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $true; msg = ('пропущено: {0}' -f (($skips | ForEach-Object { $_.Message }) -join '; ')) } }
+                    elseif ($skips.Count) {
+                        $hasAppliedStep = [bool](@($r.Results | Where-Object { $_.Status -eq 'ok' }).Count)
+                        Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $hasAppliedStep; msg = ('пропущено: {0}' -f (($skips | ForEach-Object { $_.Message }) -join '; ')) }
+                    }
                     else { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $true; msg = '' } }
                 } catch {
                     Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = $_.Exception.Message }
@@ -165,7 +178,7 @@ try {
             }
             Out-Msg @{ t = 'progress'; i = $n; n = $n; text = 'Проверяю, что всё применилось' }
             $hw = Get-PckitHardwareProfile
-            Out-Msg @{ t = 'result'; actions = (Get-ActionRows $sel $hw); restorePoint = $(if ($rp) { [string]$rp.Status } else { 'failed' }); undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+            Out-Msg @{ t = 'result'; actions = (Get-ActionRows $sel $hw); restorePoint = [string]$rp.Status; restorePointMessage = [string]$rp.Message; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'undo' {
             $want = Get-IdList
@@ -239,7 +252,6 @@ try {
                 if ($r.Status -eq 'ok') { $ok++ } else { $failed++ }
                 Out-Msg @{ t = 'item'; id = [string]$e.Id; name = [string]$e.Name; ok = ($r.Status -eq 'ok'); msg = [string]$r.Message }
             }
-            if (-not (Test-PckitJournalEmpty -Journal $journal)) { [void](Save-PckitJournal -Journal $journal) }
             Out-Msg @{ t = 'result'; ok = $ok; failed = $failed }
         }
         'health' {
@@ -266,7 +278,6 @@ try {
             $want = @(Get-IdList)
             $journal = Read-PckitJournal
             $done = @(Set-PckitDns -Key ([string]$want[0]) -Doh ($want -contains 'doh') -Journal $journal)
-            if (-not (Test-PckitJournalEmpty -Journal $journal)) { [void](Save-PckitJournal -Journal $journal) }
             foreach ($d in $done) { Out-Msg @{ t = 'item'; id = $d.Alias; name = $d.Alias; ok = $d.Ok; msg = $d.Message } }
             Out-Msg @{ t = 'result'; ok = @($done | Where-Object { $_.Ok }).Count; failed = @($done | Where-Object { -not $_.Ok }).Count; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
@@ -303,7 +314,6 @@ try {
                 if ($r.Ok) { $ok++ } else { $failed++ }
                 Out-Msg @{ t = 'item'; id = [string]$exe; name = [string]$exe; ok = [bool]$r.Ok; msg = [string]$r.Message }
             }
-            if (-not (Test-PckitJournalEmpty -Journal $journal)) { [void](Save-PckitJournal -Journal $journal) }
             Out-Msg @{ t = 'result'; ok = $ok; failed = $failed; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'fps-status' {

@@ -45,15 +45,29 @@ function New-PckitJournal {
 
 function Read-PckitJournal {
     $path = Join-Path (Get-PckitStateRoot) 'undo.json'
-    if (-not (Test-Path -LiteralPath $path)) { return (New-PckitJournal) }
-
+    # A sharing violation, access error or invalid document must never reset the undo history.
     try {
-        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
-        $data = ConvertFrom-Json $raw
-    } catch {
-        # не затираем историю отката молча: откладываем битый файл в сторону
-        try { Move-Item -LiteralPath $path -Destination ('{0}.corrupt-{1}' -f $path, (Get-Date).ToString('yyyyMMdd-HHmmss')) -Force } catch { }
+        $raw = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
+    } catch [IO.FileNotFoundException] {
         return (New-PckitJournal)
+    } catch {
+        throw ("Журнал отката недоступен. Закройте другие копии Nolagi и повторите попытку. Файл: {0}" -f $path)
+    }
+    try {
+        if (-not $raw.TrimStart().StartsWith('{')) { throw 'not an object' }
+        $jsonOptions = @{}
+        if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $jsonOptions.DateKind = 'String' }
+        $data = ConvertFrom-Json $raw @jsonOptions -ErrorAction Stop
+        $known = 0
+        foreach ($k in $script:PckitJournalKinds) {
+            if ($data.PSObject.Properties[$k]) {
+                if ($data.$k -isnot [array]) { throw 'invalid collection' }
+                $known++
+            }
+        }
+        if (-not $known) { throw 'no collections' }
+    } catch {
+        throw ("Не удалось прочитать журнал отката. Исходный файл сохранён. Проверьте резервную копию: {0}" -f $path)
     }
 
     $journal = New-PckitJournal
@@ -67,9 +81,39 @@ function Read-PckitJournal {
 function Save-PckitJournal {
     param($Journal)
     $path = Join-Path (Get-PckitStateRoot) 'undo.json'
-    $json = $Journal | ConvertTo-Json -Depth 8
-    [IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
+    $pending = '{0}.{1}.tmp' -f $path, [guid]::NewGuid().ToString('N')
+    try {
+        $json = $Journal | ConvertTo-Json -Depth 8 -ErrorAction Stop
+        $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+        $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($pending, $path, [NullString]::Value) }
+        else { [IO.File]::Move($pending, $path) }
+    } finally {
+        try { [IO.File]::Delete($pending) } catch { }
+    }
     return $path
+}
+
+function Add-PckitJournalEntry {
+    param($Journal, [string]$Kind, $Entry)
+
+    if ($script:PckitCurrentAct) {
+        $Entry | Add-Member -NotePropertyName act -NotePropertyValue $script:PckitCurrentAct
+        $Entry.at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffffff')
+    }
+    $entries = $Journal.$Kind
+    $index = $entries.Add($Entry)
+    if ($script:PckitCurrentAct -or $script:PckitWriteJournalBeforeChange) {
+        try { [void](Save-PckitJournal -Journal $Journal) }
+        catch {
+            $entries.RemoveAt($index)
+            throw ('Не удалось записать данные для отката: {0}' -f $_.Exception.Message)
+        }
+    }
 }
 
 function Test-PckitJournalEmpty {
@@ -182,7 +226,7 @@ function Add-PckitRegTracked {
         }
         # ключи, которых до нас не было: при откате пустые убираем
         if ($madeRoot) { $entry | Add-Member -NotePropertyName createdRoot -NotePropertyValue $madeRoot }
-        [void]$Journal.registry.Add($entry)
+        Add-PckitJournalEntry -Journal $Journal -Kind registry -Entry $entry
     }
 
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force -ErrorAction SilentlyContinue | Out-Null }
@@ -202,7 +246,7 @@ function Remove-PckitRegTracked {
     }
     if (-not $already -and (Test-PckitRegValue -Path $Path -Name $Name)) {
         $info = Get-PckitRegValueInfo -Path $Path -Name $Name
-        [void]$Journal.registry.Add([pscustomobject]@{
+        Add-PckitJournalEntry -Journal $Journal -Kind registry -Entry ([pscustomobject]@{
                 path    = $Path
                 name    = $Name
                 existed = $true
@@ -237,7 +281,7 @@ function Add-PckitRegKeyTracked {
 
 function Add-PckitCommandTracked {
     param($Journal, [string]$Undo, [string]$Note = '')
-    [void]$Journal.commands.Add([pscustomobject]@{
+    Add-PckitJournalEntry -Journal $Journal -Kind commands -Entry ([pscustomobject]@{
             undo = $Undo
             note = $Note
             at   = (Get-Date).ToString('s')
@@ -365,14 +409,16 @@ function Restore-PckitJournal {
         }
         foreach ($k in $keyOf.Keys) {
             $keepSel = New-Object System.Collections.ArrayList
-            foreach ($e in @($sel.$k)) {
+            # Journal order resolves ties when several writes share the same second.
+            $owners = @{}
+            $entries = @($Journal.$k)
+            [array]::Reverse($entries)
+            foreach ($e in $entries) {
                 if (-not $e) { continue }
                 $key = & $keyOf[$k] $e
-                $later = $null
-                foreach ($o in @($rest.$k)) {
-                    if ($o -and (& $keyOf[$k] $o) -eq $key -and [string]$o.at -ge [string]$e.at) { $later = $o; break }
-                }
-                if (-not $later) { [void]$keepSel.Add($e); continue }
+                if ($e.act -ne $ActionId) { $owners[$key] = $e; continue }
+                $later = $owners[$key]
+                if (-not $later) { $keepSel.Insert(0, $e); continue }
                 if ($k -eq 'registry') { $later.existed = $e.existed; $later.type = $e.type; $later.value = $e.value; if ($e.createdRoot) { $later | Add-Member -NotePropertyName createdRoot -NotePropertyValue $e.createdRoot -Force } }
                 else { $later.restore = $e.restore; $later.value = $e.value }
                 $chained++
@@ -380,6 +426,7 @@ function Restore-PckitJournal {
             $sel.$k = $keepSel
         }
     }
+    $original = $Journal
     $Journal = $sel
     # что не получилось вернуть — остаётся в журнале для повтора; вернувшееся и невозвратимое (skip) — убираем
     $keep = New-PckitJournal
@@ -416,12 +463,26 @@ function Restore-PckitJournal {
         if ($Run) {
             try {
                 if (Test-Path -LiteralPath $e.backup) {
-                    if (Test-Path -LiteralPath $e.target) { Remove-Item -LiteralPath $e.target -Recurse -Force -ErrorAction SilentlyContinue }
-                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $e.target) | Out-Null
-                    Move-Item -LiteralPath $e.backup -Destination $e.target -Force
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $e.target) -ErrorAction Stop | Out-Null
+                    $saved = $null
+                    if (Test-Path -LiteralPath $e.target -ErrorAction Stop) {
+                        $side = $e.target.TrimEnd([char[]]@('/', '\')) + '.nolagi-' + [guid]::NewGuid().ToString('N')
+                        Move-Item -LiteralPath $e.target -Destination $side -ErrorAction Stop
+                        $saved = $side
+                        $msg = "предыдущая версия сохранена: $saved"
+                    }
+                    try {
+                        Move-Item -LiteralPath $e.backup -Destination $e.target -ErrorAction Stop
+                    } catch {
+                        if ($saved -and !(Test-Path -LiteralPath $e.target)) {
+                            try { Move-Item -LiteralPath $saved -Destination $e.target -ErrorAction Stop }
+                            catch { throw "Не удалось вернуть текущую версию. Она сохранена: $saved" }
+                        } elseif ($saved) { throw "Ошибка восстановления. Текущая версия сохранена: $saved" }
+                        throw
+                    }
                     $status = 'ok'
                 } else {
-                    $status = 'skip'; $msg = 'бэкап не найден'
+                    $status = 'fail'; $msg = 'резервная копия файла не найдена'
                 }
             } catch {
                 $status = 'fail'; $msg = $_.Exception.Message
@@ -443,7 +504,7 @@ function Restore-PckitJournal {
                     & reg import $e.backup 2>&1 | Out-Null
                     if ($LASTEXITCODE -eq 0) { $status = 'ok' } else { $status = 'fail'; $msg = "reg код $LASTEXITCODE" }
                 } else {
-                    $status = 'skip'; $msg = 'копия не найдена'
+                    $status = 'fail'; $msg = 'резервная копия ветки реестра не найдена'
                 }
             } catch {
                 $status = 'fail'; $msg = $_.Exception.Message
@@ -512,7 +573,15 @@ function Restore-PckitJournal {
 
     if ($Run) {
         # в журнале остаются более ранние партии и то, что не удалось вернуть
-        foreach ($k in $script:PckitJournalKinds) { foreach ($e in @($keep.$k)) { if ($e) { [void]$rest.$k.Add($e) } } }
+        # Retrying in reverse order twice would restore the wrong values on stacked changes.
+        foreach ($k in $script:PckitJournalKinds) {
+            if (-not $keep.$k.Count) { continue }
+            $remaining = New-Object System.Collections.ArrayList
+            foreach ($e in $original.$k) {
+                if ($rest.$k.Contains($e) -or $keep.$k.Contains($e)) { [void]$remaining.Add($e) }
+            }
+            $rest.$k = $remaining
+        }
         Save-PckitJournal -Journal $rest | Out-Null
     }
 
