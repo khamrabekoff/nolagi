@@ -281,7 +281,7 @@ function Add-PckitNvTracked {
     $restore = 'default'
     $value = $null
     if ($Previous -and $Previous.Status -eq 'ok' -and $Previous.UserSet) { $restore = 'value'; $value = [uint32]$Previous.Value }
-    [void]$Journal.nvidia.Add([pscustomobject]@{
+    Add-PckitJournalEntry -Journal $Journal -Kind nvidia -Entry ([pscustomobject]@{
             exe     = $Exe
             id      = [uint32]$Id
             title   = $Title
@@ -311,9 +311,9 @@ function Invoke-PckitStepNvidia {
         return [pscustomobject]@{ Status = 'dry'; Message = ('NVIDIA «{0}»: {1}' -f $cur.Profile, $Step.title); Failed = 0 }
     }
     try {
+        if ($Journal) { Add-PckitNvTracked -Journal $Journal -Exe $exe -Id $id -Title ([string]$Step.title) -Previous $cur }
         $code = [Pckit.NvDrs]::SetDword($exe, $id, $target)
         if ($code -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('nvapi код {0}' -f $code); Failed = 1 } }
-        if ($Journal) { Add-PckitNvTracked -Journal $Journal -Exe $exe -Id $id -Title ([string]$Step.title) -Previous $cur }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }

@@ -189,5 +189,5 @@ function Test-PckitVerifyWorkGpu {
             $cur = Get-PckitRegState -Path 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $_
             -not $cur.Exists -or (Get-PckitKvValue -Text ([string]$cur.Value) -Key 'GpuPreference') -ne '2'
         })
-    return [pscustomobject]@{ Ok = ($bad.Count -eq 0); Detail = ('программ: {0}, не закреплено: {1}' -f $exes.Count, $bad.Count); NotApplicable = $false }
+    return [pscustomobject]@{ Ok = ($bad.Count -eq 0); Partial = ($bad.Count -gt 0 -and $bad.Count -lt $exes.Count); Detail = ('программ: {0}, не закреплено: {1}' -f $exes.Count, $bad.Count); NotApplicable = $false }
 }

@@ -7,25 +7,26 @@ $ErrorActionPreference = 'Continue'
 $src = 'C:\pckit-src'
 $out = 'C:\pckit-out'
 $work = 'C:\pckit'
-New-Item -ItemType Directory -Force -Path $out | Out-Null
-Get-ChildItem -LiteralPath $out -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $PSScriptRoot -ne "$src\tests\sandbox" -or
+    !(Test-Path -LiteralPath $out -PathType Container)) {
+    throw 'Run only via pckit-test.wsb in Windows Sandbox.'
+}
+$out = (New-Item -ItemType Directory -Path (Join-Path $out ([guid]::NewGuid().ToString())) -ErrorAction Stop).FullName
 $log = Join-Path $out 'result.txt'
 function Say { param([string]$m) $line = '{0}  {1}' -f (Get-Date).ToString('HH:mm:ss'), $m; Add-Content -LiteralPath $log -Value $line -Encoding UTF8; Write-Host $line }
 $script:Fails = 0
 function Check { param([string]$Name, [bool]$Ok, [string]$Info = '') if ($Ok) { Say "PASS  $Name" } else { $script:Fails++; Say "FAIL  $Name  $Info" } }
 
 Say ('Windows {0}, PowerShell {1}' -f [Environment]::OSVersion.Version, $PSVersionTable.PSVersion)
-Copy-Item -LiteralPath $src -Destination $work -Recurse -Force
-Remove-Item -LiteralPath (Join-Path $work 'dist') -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+foreach ($part in 'engine','data','recipes','legacy\pckit-ui.ps1','legacy\pckit.ps1') {
+    Copy-Item -LiteralPath (Join-Path $src $part) -Destination $work -Recurse -ErrorAction Stop
+}
 
 try {
-    . (Join-Path $work 'engine\Common.ps1')
-    . (Join-Path $work 'engine\Journal.ps1')
-    . (Join-Path $work 'engine\Actions.ps1')
-    . (Join-Path $work 'engine\Health.ps1')
-    . (Join-Path $work 'engine\Clean.ps1')
-    . (Join-Path $work 'engine\Share.ps1')
-
+    foreach ($scriptFile in Get-ChildItem -LiteralPath (Join-Path $work 'engine') -Filter *.ps1) {
+        . $scriptFile.FullName
+    }
     $actions = @(Get-PckitActions -Directory (Join-Path $work 'data'))
     $targets = @($actions | Where-Object { -not $_.myth })
     Say ('действий: {0}, к применению: {1}' -f $actions.Count, $targets.Count)

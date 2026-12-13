@@ -4,6 +4,7 @@
 
 $script:PckitCfgBegin = '// >>> pckit: начало (не редактируйте между этими строками — pckit перезапишет)'
 $script:PckitCfgEnd = '// <<< pckit: конец'
+$script:PckitCfgPattern = '(?ms)^' + [regex]::Escape($script:PckitCfgBegin) + '\r?\n(.*?)^' + [regex]::Escape($script:PckitCfgEnd) + '(?=\r?$)'
 
 # игры с autoexec.cfg: шаг/проверка с "game": "dota" работают с Dota 2, без поля — с CS2
 function Get-PckitGameName {
@@ -45,9 +46,9 @@ function Get-PckitCs2CfgBlock {
 # вставить/заменить блок pckit, остальной текст пользователя не трогаем
 function Set-PckitCfgBlockText {
     param([string]$Text, [string]$Block)
-    $pattern = '(?s)' + [regex]::Escape($script:PckitCfgBegin) + '.*?' + [regex]::Escape($script:PckitCfgEnd)
-    if ([regex]::IsMatch($Text, $pattern)) {
-        return [regex]::Replace($Text, $pattern, { param($m) $Block }, 1)
+    $pattern = [regex]::new($script:PckitCfgPattern)
+    if ($pattern.IsMatch($Text)) {
+        return $pattern.Replace($Text, { param($m) $Block }, 1)
     }
     $t = $Text.TrimEnd()
     if ($t) { $t += "`r`n`r`n" }
@@ -56,8 +57,7 @@ function Set-PckitCfgBlockText {
 
 function Get-PckitCfgBlockLines {
     param([string]$Text)
-    $pattern = '(?s)' + [regex]::Escape($script:PckitCfgBegin) + '\r?\n(.*?)\r?\n?' + [regex]::Escape($script:PckitCfgEnd)
-    $m = [regex]::Match($Text, $pattern)
+    $m = [regex]::Match($Text, $script:PckitCfgPattern)
     if (-not $m.Success) { return $null }
     return @($m.Groups[1].Value -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
@@ -87,7 +87,10 @@ function Invoke-PckitStepCs2Cfg {
         $new = Set-PckitCfgBlockText -Text $old -Block $block
         # копия на всякий случай; откат же убирает только блок pckit — правки пользователя после этого сохраняются
         if ($exists) { [void](New-PckitFileBackup -Path $file) }
-        if ($Journal) { Add-PckitCs2Tracked -Journal $Journal -Kind 'cfg' -File $file -Created (-not $exists) -Game $game }
+        if ($Journal) {
+            $previous = [regex]::Match($old, $script:PckitCfgPattern).Value
+            Add-PckitCs2Tracked -Journal $Journal -Kind 'cfg' -File $file -Created (-not $exists) -Game $game -PreviousBlock $previous
+        }
         # без BOM: движок Source 2 читает cfg как обычный текст
         [IO.File]::WriteAllText($file, $new, (New-Object System.Text.UTF8Encoding($false)))
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
@@ -104,7 +107,10 @@ function Test-PckitVerifyCs2Cfg {
     $file = Join-Path $dir 'autoexec.cfg'
     if (-not (Test-Path -LiteralPath $file)) { return [pscustomobject]@{ Ok = $false; Detail = 'autoexec.cfg нет'; NotApplicable = $false } }
     $cur = Get-PckitCfgBlockLines -Text ([IO.File]::ReadAllText($file))
-    return [pscustomobject]@{ Ok = [bool]$cur; Detail = $(if ($cur) { 'блок pckit есть' } else { 'блока pckit нет' }); NotApplicable = $false }
+    $want = @($Verify.lines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    $ok = [bool]($cur -and (-not $want.Count -or (($cur -join "`n") -ceq ($want -join "`n"))))
+    $detail = if ($ok) { 'блок pckit совпадает' } elseif ($cur) { 'блок pckit содержит другие команды' } else { 'блока pckit нет' }
+    return [pscustomobject]@{ Ok = $ok; Partial = [bool]($cur -and -not $ok); Detail = $detail; NotApplicable = $false }
 }
 
 # ---------- localconfig.vdf (параметры запуска) ----------
@@ -259,10 +265,10 @@ function Invoke-PckitStepCs2Launch {
             $out = $text.Substring(0, $open.End) + $insert + $text.Substring($open.End)
         }
         [void](New-PckitFileBackup -Path $file)
-        [IO.File]::WriteAllText($file, $out, (New-Object System.Text.UTF8Encoding($false)))
         # в журнал — только добавленные параметры: откат уберёт их и не вернёт старую копию всего файла Steam
         $added = @($add | Where-Object { $_.Trim() -and (' ' + $cur.Trim() + ' ') -notlike ('* ' + $_.Trim() + ' *') } | ForEach-Object { $_.Trim() })
         if ($Journal) { Add-PckitCs2Tracked -Journal $Journal -Kind 'launch' -File $file -Added $added }
+        [IO.File]::WriteAllText($file, $out, (New-Object System.Text.UTF8Encoding($false)))
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -283,15 +289,16 @@ function Test-PckitVerifyCs2Launch {
 # ---------- журнал CS2 (journal.cs2): откат убирает только то, что добавил pckit ----------
 
 function Add-PckitCs2Tracked {
-    param($Journal, [string]$Kind, [string]$File, [bool]$Created = $false, [string[]]$Added = @(), [string]$Game = '')
+    param($Journal, [string]$Kind, [string]$File, [bool]$Created = $false, [string[]]$Added = @(), [string]$Game = '', [string]$PreviousBlock = '')
     if (-not $Journal.Contains('cs2')) { $Journal.cs2 = New-Object System.Collections.ArrayList }
     if ($Kind -eq 'launch' -and -not @($Added).Count) { return }
-    [void]$Journal.cs2.Add([pscustomobject]@{
+    Add-PckitJournalEntry -Journal $Journal -Kind cs2 -Entry ([pscustomobject]@{
             kind    = $Kind
             file    = $File
             created = $Created
             added   = @($Added)
             game    = $Game
+            previousBlock = $PreviousBlock
             at      = (Get-Date).ToString('s')
         })
 }
@@ -318,8 +325,7 @@ function Remove-PckitLaunchOptions {
 # убрать блок pckit из текста autoexec.cfg
 function Remove-PckitCfgBlockText {
     param([string]$Text)
-    $pattern = '(?s)(\r?\n){0,2}' + [regex]::Escape($script:PckitCfgBegin) + '.*?' + [regex]::Escape($script:PckitCfgEnd) + '(\r?\n)?'
-    return [regex]::Replace($Text, $pattern, '')
+    return [regex]::Replace($Text, $script:PckitCfgPattern + '(?:\r?\n)?', '')
 }
 
 
@@ -356,7 +362,8 @@ function Restore-PckitCs2Entry {
         $enc = New-Object System.Text.UTF8Encoding($false)
 
         if ([string]$Entry.kind -eq 'cfg') {
-            $new = Remove-PckitCfgBlockText -Text $text
+            $new = if ($Entry.previousBlock) { Set-PckitCfgBlockText -Text $text -Block ([string]$Entry.previousBlock) }
+            else { Remove-PckitCfgBlockText -Text $text }
             if ($Entry.created -and -not $new.Trim()) { Remove-Item -LiteralPath $file -Force; return [pscustomobject]@{ Status = 'ok'; Message = 'файл удалён (его создал pckit)' } }
             if ($new -ne $text) { [IO.File]::WriteAllText($file, $new, $enc) }
             return [pscustomobject]@{ Status = 'ok'; Message = '' }

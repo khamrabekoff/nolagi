@@ -244,16 +244,44 @@ namespace Pckit
     {
         public string Id = "";
         public string Nick = "";
-        public bool Consent;
+        public volatile bool Consent;
         public bool Asked;
         public List<int> SeenNews = new List<int>();
         public bool OverlayOn;
         public int OverlayCorner = 1;   // 0 слева сверху, 1 справа сверху, 2 слева снизу, 3 справа снизу
         public bool GameModeOn;
-        public bool MemCleanOn = true;
+        public bool MemCleanOn;
+        public bool NotifyUpdates = true, Dark, Expert;
+        public string NotifiedVersion = "";
+        public List<Dictionary<string, object>> Changes = new List<Dictionary<string, object>>();
+
+        public void RecordChanges(string command, IEnumerable<KeyValuePair<string, bool>> outcomes)
+        {
+            var rows = outcomes.Select(o => new Dictionary<string, object> { { "id", o.Key }, { "ok", o.Value } }).ToArray();
+            if (rows.Length == 0) return;
+            Changes.Insert(0, new Dictionary<string, object> {
+                { "at", DateTime.Now.ToString("dd.MM.yyyy HH:mm") }, { "command", command }, { "rows", rows }
+            });
+            if (Changes.Count > 30) Changes.RemoveRange(30, Changes.Count - 30);
+        }
+
         public bool TrayHintShown;
         public List<string> Games = new List<string>();   // свои игры (exe); CS2 и Dota 2 узнаются всегда
         public Dictionary<string, string> GameRules = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // exe -> close / low / keep
+
+        public Dictionary<string, Dictionary<string, string>> Profiles = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        public static Dictionary<string, string> ParseRules(Dictionary<string, object> raw)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (raw != null) foreach (var pair in raw)
+            {
+                string rule = pair.Value as string;
+                if (pair.Key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && (rule == "close" || rule == "low" || rule == "keep"))
+                    result[pair.Key] = rule;
+            }
+            return result;
+        }
 
         static string FilePath
         {
@@ -271,13 +299,21 @@ namespace Pckit
                     s.Id = J.S(d, "id"); s.Nick = J.S(d, "nick"); s.Consent = J.B(d, "consent"); s.Asked = J.B(d, "asked");
                     s.OverlayOn = J.B(d, "overlay");
                     if (J.Get(d, "overlayCorner") != null) s.OverlayCorner = Math.Max(0, Math.Min(3, (int)J.N(d, "overlayCorner")));
+                    s.Changes = J.A(d, "changes").Take(30).ToList();
+                    s.Dark = J.B(d, "dark");
+                    s.Expert = J.B(d, "expert");
+                    s.NotifyUpdates = J.Get(d, "notifyUpdates") == null || J.B(d, "notifyUpdates");
+                    s.NotifiedVersion = J.S(d, "notifiedVersion");
                     s.GameModeOn = J.B(d, "gameMode");
                     if (J.Get(d, "memClean") != null) s.MemCleanOn = J.B(d, "memClean");
                     s.TrayHintShown = J.B(d, "trayHint");
                     var games = J.Get(d, "games") as object[];
                     if (games != null) foreach (var x in games) { string g = Convert.ToString(x).Trim().ToLowerInvariant(); if (g.EndsWith(".exe") && !s.Games.Contains(g)) s.Games.Add(g); }
-                    var rules = J.O(d, "gameRules");
-                    if (rules != null) foreach (var kv in rules) { string r = Convert.ToString(kv.Value); if (r == "close" || r == "low" || r == "keep") s.GameRules[kv.Key] = r; }
+                    s.GameRules = ParseRules(J.O(d, "gameRules"));
+                    var profiles = J.O(d, "profiles");
+                    if (profiles != null) foreach (var profile in profiles)
+                        if (s.Games.Contains(profile.Key) || Pckit.GameRules.BuiltInGames.ContainsKey(profile.Key))
+                            s.Profiles[profile.Key] = ParseRules(profile.Value as Dictionary<string, object>);
                     var seen = J.Get(d, "seenNews") as object[];
                     if (seen != null) foreach (var x in seen) { try { s.SeenNews.Add(Convert.ToInt32(x)); } catch { } }
                 }
@@ -287,20 +323,62 @@ namespace Pckit
             return s;
         }
 
-        public void Save()
+        public bool Save()
         {
+            string temp = null;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
+                temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
+                    { "changes", Changes }, { "dark", Dark }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
                     { "gameMode", GameModeOn }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
-                    { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
+                    { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
+                if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
+                else File.Move(temp, FilePath);
+                return true;
             }
-            catch { }
+            catch { return false; }
+            finally { if (temp != null) try { File.Delete(temp); } catch { } }
         }
     }
 
-    /// Anonymous usage report to the owner's server - only with the user's consent.
+    public static class UpdateNotice
+    {
+        public static bool Newer(string current, string version)
+        {
+            Version installed, available;
+            return Version.TryParse(current, out installed) && Version.TryParse(version, out available)
+                && available > installed;
+        }
+
+        public static bool ShouldNotify(Settings settings, string version, bool hidden)
+        {
+            return hidden && settings.NotifyUpdates && Newer(App.Version, version)
+                && !Newer(version, settings.NotifiedVersion) && version != settings.NotifiedVersion;
+        }
+    }
+
+    public static class SettingResult
+    {
+        public static bool Confirmed(string cmd, bool succeeded, Dictionary<string, object> row, ref string message)
+        {
+            if (!succeeded) return false;
+            if (row == null || J.S(row, "status").Length == 0)
+                message = "Не удалось проверить состояние после операции.";
+            else if (cmd == "apply" && J.S(row, "status") != "applied")
+            {
+                message = J.S(row, "checkDetail");
+                if (message.Length == 0) message = "Часть изменений не подтверждена. Проверьте состояние после перезагрузки.";
+            }
+            else if (cmd == "undo" && J.B(row, "undoable"))
+                message = "В журнале остались изменения этой настройки.";
+            else return true;
+            return false;
+        }
+    }
+
+    /// Usage report to the owner's server - only with the user's consent.
     public static class Telemetry
     {
         public const string Base = "https://api.nolagi.dpdns.org";
@@ -322,7 +400,7 @@ namespace Pckit
             if (Cfg == null || !Cfg.Consent || string.IsNullOrEmpty(Key)) return;
             var body = new Dictionary<string, object>
             {
-                { "client_id", Cfg.Id }, { "nick", Cfg.Nick }, { "version", App.Version }, { "event", evt }
+                { "client_id", Cfg.Id }, { "nick", Cfg.Nick }, { "version", App.Version }, { "event", evt }, { "report_id", Guid.NewGuid().ToString("N") }
             };
             if (Hw != null)
                 body["hw"] = new Dictionary<string, object> {
@@ -330,7 +408,7 @@ namespace Pckit
             if (tweaks != null)
                 body["tweaks"] = tweaks.Select(t => (object)new Dictionary<string, object> { { "id", t.Key }, { "ok", t.Value } }).ToArray();
             string json = J.Write(body);
-            Task.Run(() => { try { WithFallback(b => Post(b + "/api/v1/report", json)); } catch { } });
+            Task.Run(() => { try { WithFallback(b => Cfg.Consent ? Post(b + "/api/v1/report", json) : null); } catch { } });
         }
 
         static WebClient Client()
@@ -351,14 +429,26 @@ namespace Pckit
             }
         }
 
+        public static string CleanError(string message)
+        {
+            var options = System.Text.RegularExpressions.RegexOptions.IgnoreCase;
+            message = System.Text.RegularExpressions.Regex.Replace(message,
+                @"[a-z]:[\\/]+Users[\\/]+[^\\/\r\n""<>:]+", @"C:\Users\[user]", options);
+            foreach (string name in new[] { Environment.UserName, Environment.MachineName })
+                if (!string.IsNullOrEmpty(name))
+                    message = System.Text.RegularExpressions.Regex.Replace(message,
+                        @"(?<![\p{L}\d])" + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![\p{L}\d])", "[local]", options);
+            return message.Length > 1900 ? message.Substring(0, 1900) : message;
+        }
+
         /// What went wrong on a user's PC: shows up in the panel's «Ошибки» tab. Only with consent.
         /// One request per operation (all failed items joined), so a bad run can't eat the server's rate limit.
         public static void Error(string where, string message)
         {
             if (Cfg == null || !Cfg.Consent || string.IsNullOrEmpty(Key) || string.IsNullOrEmpty(message)) return;
             string json = J.Write(new Dictionary<string, object> {
-                { "client_id", Cfg.Id }, { "version", App.Version }, { "where", where }, { "message", message.Length > 1900 ? message.Substring(0, 1900) : message } });
-            Task.Run(() => { try { WithFallback(b => Post(b + "/api/v1/error", json)); } catch { } });
+                { "client_id", Cfg.Id }, { "version", App.Version }, { "where", where }, { "message", CleanError(message) } });
+            Task.Run(() => { try { WithFallback(b => Cfg.Consent ? Post(b + "/api/v1/error", json) : null); } catch { } });
         }
 
         /// «Написать автору»: an explicit action of the user, so it is sent without the stats consent.

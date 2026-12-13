@@ -58,8 +58,7 @@ try {
 } catch { Check 'Invoke-PckitClean (dry) без исключений' $false $_.Exception.Message }
 
 # --- 4. искусственная структура ---
-$base = Join-Path $env:TEMP 'pckit-clean-test'
-if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+$base = Join-Path $env:TEMP ('pckit-clean-test-' + [guid]::NewGuid().ToString('N'))
 try {
     $ud = Join-Path $base 'User Data'
     $files = @{

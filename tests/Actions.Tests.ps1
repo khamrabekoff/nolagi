@@ -10,7 +10,8 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'engine\Actions.ps1')
 
 # СРАЗУ: никогда не трогать настоящий %ProgramData%\pckit\undo.json
-$stateDir = Join-Path $env:TEMP 'pckit-test-state'
+$testId = [guid]::NewGuid().ToString('N')
+$stateDir = Join-Path $env:TEMP "pckit-test-state-$testId"
 if (-not (Test-Path -LiteralPath $stateDir)) { New-Item -ItemType Directory -Force -Path $stateDir | Out-Null }
 $script:PckitStateRoot = $stateDir
 
@@ -22,7 +23,7 @@ function Assert-That {
     else { $script:Fail++; Write-Host ('FAIL  {0}  {1}' -f $Name, $Info) -ForegroundColor Red }
 }
 
-$testKey = 'HKCU:\Software\pckit-test'
+$testKey = "HKCU:\Software\pckit-test-$testId"
 
 try {
     # ---------- actions.json ----------
@@ -44,7 +45,7 @@ try {
             continue
         }
         if (@($a.steps | Where-Object { $_ }).Count -eq 0) { [void]$bad.Add(('{0}: нет steps' -f $a.id)) }
-        if (@($a.verify | Where-Object { $_ }).Count -eq 0) { [void]$bad.Add(('{0}: нет verify' -f $a.id)) }
+        if (@($a.verify).Count -ne @($a.steps).Count) { [void]$bad.Add(('{0}: проверяются не все шаги' -f $a.id)) }
         foreach ($s in @($a.steps)) { if ($stepTypes -notcontains [string]$s.type) { [void]$bad.Add(('{0}: шаг {1}' -f $a.id, $s.type)) } }
         foreach ($v in @($a.verify)) { if ($verifyTypes -notcontains [string]$v.type) { [void]$bad.Add(('{0}: проверка {1}' -f $a.id, $v.type)) } }
     }
@@ -58,6 +59,18 @@ try {
     $states = $null; $stErr = ''
     try { $states = Get-PckitActionsState -Actions @($actions) -SkipProgress } catch { $stErr = $_.Exception.Message }
     Assert-That 'Get-PckitActionsState без исключений' ($null -ne $states) $stErr
+    Assert-That 'данные массовой проверки не попадают в последующее применение' ($null -eq $PckitReadInventory)
+    & {
+        function Get-CimInstance { [pscustomobject]@{ Name = 'Synthetic'; StartMode = 'Disabled'; State = 'Stopped' } }
+        function Get-ScheduledTask { [pscustomobject]@{ TaskPath = '\Test\'; TaskName = 'Task'; State = 'Disabled' } }
+        $sample = [pscustomobject]@{ steps = @([pscustomobject]@{ type = 'service' }, [pscustomobject]@{ type = 'task' }) }
+        $PckitReadInventory = New-PckitReadInventory (@($sample) * 8)
+        function Get-CimInstance { throw 'duplicate lookup' }
+        function Get-ScheduledTask { throw 'duplicate lookup' }
+        Assert-That 'служба из текущей проверки' ((Get-PckitServiceInfo 'Synthetic').Mode -eq 'disabled')
+        Assert-That 'задача из текущей проверки' ((Get-PckitTaskByPath '\Test\Task').State -eq 'Disabled')
+        Assert-That 'отсутствующую службу не отмечаем как отключённую' (-not (Get-PckitServiceInfo 'Missing').Exists)
+    }
     $allowed = @('applied', 'partial', 'notApplied', 'myth', 'unsupported', 'notfit')
     $badStatus = @($states | Where-Object { $allowed -notcontains $_.Status })
     Assert-That 'статусы из допустимого множества' ($badStatus.Count -eq 0)
@@ -82,13 +95,17 @@ try {
     $none = [pscustomobject]@{ type = 'devreg'; target = 'nothing'; name = 'X'; value = 1 }
     Assert-That 'devreg: нет устройств -> 0 путей' (@(Get-PckitDevRegTargets -Step $none).Count -eq 0)
     Assert-That 'devreg: нет устройств -> skip' ((Invoke-PckitStepDevReg -Step $none -Run).Status -eq 'skip')
-    Assert-That 'devreg: проверка без устройств не падает' ((Test-PckitVerifyDevReg -Verify $none).Ok)
+    $state = Test-PckitVerifyDevReg -Verify $none
+    Assert-That 'devreg: без устройств настройка недоступна' ($state.NotApplicable -and -not $state.Ok)
     Assert-That 'myth: Test даёт myth' ((Test-PckitActionState -Action $mythAction).Status -eq 'myth')
 
     $future = [pscustomobject]@{ id = 'x'; title = 'x'; minBuild = 999999; steps = @([pscustomobject]@{ type = 'hibernate' }); verify = @([pscustomobject]@{ type = 'netpower' }) }
     Assert-That 'minBuild: Test даёт unsupported' ((Test-PckitActionState -Action $future).Status -eq 'unsupported')
     $fr = Invoke-PckitAction -Action $future -Journal (New-PckitJournal) -Run:$false
     Assert-That 'minBuild: Invoke даёт skip' ($fr.Results[0].Status -eq 'skip' -and $fr.Results[0].Message -eq 'не для этой версии Windows')
+    $windowed = $actions | Where-Object id -eq 'windowed.swapeffect'
+    Assert-That 'оконная оптимизация скрыта на Windows 10 и Windows 11 21H2' (-not (Test-PckitActionSupported $windowed -Build 19045) -and -not (Test-PckitActionSupported $windowed -Build 22000))
+    Assert-That 'оконная оптимизация доступна с Windows 11 22H2' (Test-PckitActionSupported $windowed -Build 22621)
 
     $sum = Get-PckitActionSummary -Action $mythAction
     Assert-That 'Get-PckitActionSummary: Myth/Expert' ($sum.Myth -and $sum.Expert)
@@ -115,6 +132,43 @@ try {
     $pv = Get-PckitPowerValueFromQuery -Text $sample
     Assert-That 'разбор powercfg: AC=1, DC=0' ($pv -and $pv.Ac -eq 1 -and $pv.Dc -eq 0)
     Assert-That 'разбор powercfg: нет значений -> $null' ($null -eq (Get-PckitPowerValueFromQuery -Text 'ошибка'))
+
+    & {
+        function Get-PckitDevRegTargets($Step) {
+            if ($Step.name -eq 'Mask') { 'fixture-a'; 'fixture-b' }
+        }
+        function Get-PckitRegState($Path, $Name) {
+            $mask = if ($Path -eq 'fixture-a') { [byte[]](4, 0) } else { [byte[]](2, 0) }
+            @{ Exists = $true; Value = $mask; Kind = 'Binary' }
+        }
+        function Get-PckitNetPowerAdapters { }
+        function Get-PckitActivePowerPlan { 'fixture-plan' }
+        function Get-PckitPowerSetting { @{ Ac = 0; Dc = 1 } }
+        function Get-PckitServiceInfo { @{ Exists = $false } }
+        function Get-PckitTaskByPath { }
+        $maskStep = [pscustomobject]@{ type = 'devreg'; name = 'Mask'; value = @(4, 0); valueType = 'Binary' }
+        $optional = [pscustomobject]@{ type = 'devreg'; name = 'Missing' }
+        $maskState = Test-PckitActionState -Action @{ steps = @($maskStep, $optional) }
+        Assert-That 'двоичный параметр совпадает только на одном устройстве' ($maskState.Status -eq 'partial' -and $maskState.Total -eq 1)
+        Assert-That 'текст не принимается за двоичный параметр' (-not (Test-PckitRegMatch -State @{ Exists = $true; Value = '4,0'; Kind = 'String' } -Expected @(4, 0) -Kind Binary))
+        $empty = [pscustomobject]@{ type = 'netpower' }
+        Assert-That 'нет управления питанием сетевой карты: notfit' ((Test-PckitActionState -Action @{ steps = @($empty) }).Status -eq 'notfit')
+        Assert-That 'нет управления питанием сетевой карты: skip' ((Invoke-PckitStepNetPower -Step $empty -Run).Status -eq 'skip')
+        $usb = $actions | Where-Object id -eq 'usb.suspend.off'
+        Assert-That 'USB: значение совпадает только при питании от сети' ((Test-PckitActionState -Action $usb).Status -eq 'partial')
+        $missingService = [pscustomobject]@{ type = 'service'; name = 'Missing'; startType = 'Disabled' }
+        $missingTask = [pscustomobject]@{ type = 'task'; path = '\Missing' }
+        Assert-That 'отсутствующие задачи и службы не помечаются включёнными' ((Test-PckitActionState -Action @{ steps = @($missingService, $missingTask) }).Status -eq 'notfit')
+    }
+
+    & {
+        function Get-PnpDevice { [pscustomobject]@{ InstanceId = 'PCI\FIXTURE' } }
+        function Get-PnpDeviceProperty { [pscustomobject]@{ Data = '{4d36e968-e325-11ce-bfc1-08002be10318}\0003' } }
+        function Get-ItemProperty { [pscustomobject]@{ ProviderName = 'NVIDIA'; DriverDesc = 'Fixture GPU' } }
+        $display = @(Get-PckitDevRegTargets -Step @{ target = 'display'; vendor = 'NVIDIA' })
+        Assert-That 'драйвер ищется по ключу подключённой видеокарты' ($display.Count -eq 1 -and $display[0] -like '*\0003')
+        Assert-That 'ключ другого производителя не подходит' (-not @(Get-PckitDevRegTargets -Step @{ target = 'display'; vendor = 'AMD' }).Count)
+    }
 
     # ---------- реальная запись в HKCU:\Software\pckit-test ----------
     New-Item -Path $testKey -Force | Out-Null
@@ -160,7 +214,7 @@ try {
     $script:Fail++
     Write-Host ('FAIL  необработанное исключение: {0}' -f $_.Exception.Message) -ForegroundColor Red
 } finally {
-    if (Test-Path -LiteralPath 'HKCU:\Software\pckit-test') { Remove-Item -LiteralPath 'HKCU:\Software\pckit-test' -Recurse -Force }
+    if (Test-Path -LiteralPath $testKey) { Remove-Item -LiteralPath $testKey -Recurse -Force }
     if (Test-Path -LiteralPath $stateDir) { Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

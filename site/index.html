@@ -46,9 +46,9 @@
     { "@type": "Question", "name": "Сколько FPS прибавит Nolagi?",
       "acceptedAnswer": { "@type": "Answer", "text": "Зависит от ПК: на системе, которую никто не настраивал, обычно заметно ровнее кадры и выше 1% low, на уже настроенной — немного. Поэтому в программе есть замер: сравните FPS до и после." } },
     { "@type": "Question", "name": "Что делает игровой режим?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Пока идёт CS2, Dota 2 или игра, которую вы добавили, Nolagi закрывает выбранные программы (например, лаунчеры и OneDrive) и понижает приоритет другим (браузеру). После игры закрытые программы запускаются снова, приоритеты возвращаются. Steam, FACEIT и античиты не трогаются никогда." } },
+      "acceptedAnswer": { "@type": "Answer", "text": "Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно." } },
     { "@type": "Question", "name": "Почему Windows пишет «Windows защитила ваш компьютер»?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Так бывает со всеми бесплатными программами без платной цифровой подписи. Нажмите «Подробнее», затем «Выполнить в любом случае». Код программы открыт на GitHub." } }
+      "acceptedAnswer": { "@type": "Answer", "text": "Проверьте источник загрузки и контрольную сумму выпуска на GitHub. Если есть сомнения, не запускайте файл." } }
   ]
 }
 </script>
@@ -300,7 +300,7 @@ footer a:hover{color:var(--ink)}
         <a class="btn btn-p" id="dl" href="https://github.com/khamrabekoff/nolagi/releases/latest/download/Nolagi.exe">Скачать для Windows<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg></span></a>
         <a class="btn btn-g" href="https://github.com/khamrabekoff/nolagi">Открытый код<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
       </div>
-      <div class="meta rv d4"><span id="ver">v1.4.0</span><span>Windows 10 / 11</span><span>≈ 450 КБ</span><span>GPL-3.0</span></div>
+      <div class="meta rv d4"><span id="ver">v2.0.0</span><span>Windows 10 / 11</span><span>≈ 550 КБ</span><span>GPL-3.0</span></div>
     </div>
 
     <div class="hud-wrap rv d2">
@@ -378,7 +378,7 @@ footer a:hover{color:var(--ink)}
         <div>
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="11" rx="4"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".8"/><circle cx="17.5" cy="13.8" r=".8"/></svg></div>
           <h3>Игровой режим</h3>
-          <p>Запустили игру — Nolagi закрывает лаунчеры и обновлялки, а браузер заставляет уступить процессор. Вышли из игры — всё возвращается как было. Что делать с каждой программой, решаете вы. На ПК с 16 ГБ и меньше — ещё и очистка «ждущей» памяти в момент нехватки.</p>
+          <p>Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно.</p>
         </div>
         <div class="gm-rows">
           <div>Epic Games Launcher<span class="c">закрыть</span></div>
@@ -396,10 +396,10 @@ footer a:hover{color:var(--ink)}
     <div class="rv">
       <span class="eyebrow">Замер FPS</span>
       <h2>Считает кадры, не трогая игру</h2>
-      <p class="sub">Nolagi берёт данные у самой Windows — так же, как PresentMon. В процесс игры ничего не внедряется, античиту не на что ругаться.</p>
+      <p class="sub">Назовите маршрут и сделайте по три замера до и после изменения настройки. Локальный помощник сравнит FPS и 1% low, покажет разброс и подскажет, что проверить. Замеры остаются на ПК.</p>
       <div class="keys">
         <div class="key"><kbd>Ctrl+F12</kbd><p><b>Оверлей поверх игры</b> — FPS, 1% low, время кадра и температура видеокарты в углу экрана.</p></div>
-        <div class="key"><kbd>Ctrl+F11</kbd><p><b>Запись замера</b> прямо в игре — график по секундам и сравнение с прошлым разом.</p></div>
+        <div class="key"><kbd>Ctrl+F11</kbd><p><b>Запись замера</b> прямо в игре — график по секундам, долгие интервалы и сравнение с исходным результатом.</p></div>
       </div>
     </div>
     <div class="rv d1"><div class="shell"><div class="core"><img src="img/4-zamer-fps.png" width="1224" height="732" loading="lazy" alt="Вкладка «Замер FPS» в Nolagi"></div></div></div>
@@ -462,7 +462,7 @@ footer a:hover{color:var(--ink)}
       <details><summary>Безопасно ли для FACEIT и VAC?<span class="pm"></span></summary><p>Да. Nolagi не ставит драйверы, не внедряется в игры и не выключает Защитник Windows, UAC и изоляцию ядра. Для CS2 используются только штатные команды игры и обычные настройки Windows и драйвера видеокарты.</p></details>
       <details><summary>Можно ли вернуть всё как было?<span class="pm"></span></summary><p>Да. Каждое изменение записывается в журнал: на вкладке «Откат» можно вернуть одну настройку или все сразу. Перед применением создаётся точка восстановления Windows.</p></details>
       <details><summary>Сколько FPS прибавит?<span class="pm"></span></summary><p>Зависит от компьютера. На системе, которую никто не настраивал, обычно заметно ровнее кадры и выше 1% low. На уже настроенной — немного. Поэтому в программе есть замер: проверьте сами, до и после.</p></details>
-      <details><summary>Что делает игровой режим?<span class="pm"></span></summary><p>Пока идёт CS2, Dota 2 или игра, которую вы добавили, Nolagi закрывает выбранные программы (лаунчеры, OneDrive) и понижает приоритет другим (браузеру). После игры закрытые программы запускаются снова, приоритеты возвращаются. Steam, FACEIT и античиты не трогаются никогда. Режим работает, пока Nolagi открыт или свёрнут в трей; автозапуск — по желанию.</p></details>
+      <details><summary>Что делает игровой режим?<span class="pm"></span></summary><p>Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно.</p></details>
       <details><summary>Антивирус ругается — это вирус?<span class="pm"></span></summary><p>Нет. Некоторые антивирусы с «умными» эвристиками реагируют на программы, которые меняют настройки Windows и не подписаны платным сертификатом. Код Nolagi открыт: каждую настройку можно прочитать на GitHub.</p></details>
       <details><summary>Что программа отправляет в интернет?<span class="pm"></span></summary><p>Проверку обновлений и анонимный счётчик запусков. Статистику о ПК — только с вашего согласия, её можно выключить в любой момент. Подробно — в <a href="https://github.com/khamrabekoff/nolagi/blob/main/PRIVACY.md">PRIVACY.md</a>.</p></details>
     </div>

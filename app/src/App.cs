@@ -19,7 +19,32 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "1.5.1";
+        public const string Version = "2.0.0";
+
+        public static ResourceDictionary Theme(bool dark)
+        {
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
+            {
+                if (!dark) return (ResourceDictionary)XamlReader.Load(stream);
+                var doc = new System.Xml.XmlDocument();
+                doc.Load(stream);
+                var colors = new Dictionary<string, string> {
+                    { "Bg", "#10151D" }, { "Card", "#1B2330" }, { "Line", "#3D4B60" },
+                    { "Txt", "#F1F5FB" }, { "Mut", "#B5C2D5" }, { "Acc", "#84C8FF" },
+                    { "AccSoft", "#183952" }, { "Ok", "#88E5AD" }, { "OkSoft", "#16382E" },
+                    { "Bad", "#FFA097" }, { "BadSoft", "#49272C" }, { "Warn", "#FFD189" }, { "WarnSoft", "#433321" }
+                };
+                foreach (System.Xml.XmlNode node in doc.DocumentElement.ChildNodes)
+                {
+                    var element = node as System.Xml.XmlElement;
+                    if (element == null || element.LocalName != "SolidColorBrush") continue;
+                    string color;
+                    if (colors.TryGetValue(element.GetAttribute("Key", "http://schemas.microsoft.com/winfx/2006/xaml"), out color))
+                        element.SetAttribute("Color", color);
+                }
+                return (ResourceDictionary)XamlReader.Parse(doc.OuterXml);
+            }
+        }
 
         [STAThread]
         public static void Main()
@@ -62,8 +87,7 @@ namespace Pckit
                 MessageBox.Show("Непредвиденная ошибка:\n" + e.Exception.Message, "Nolagi", MessageBoxButton.OK, MessageBoxImage.Error);
                 e.Handled = true;
             };
-            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
-                app.Resources = (ResourceDictionary)XamlReader.Load(s);
+            app.Resources = Theme(Settings.Load().Dark);
             app.Run(new MainWindow(tray));
             GC.KeepAlive(single);
         }
@@ -84,7 +108,7 @@ namespace Pckit
         public bool Applied { get { return Status == "applied"; } }
         public bool Fits { get { return Status != "notfit"; } }
         // only changes Nolagi itself recorded can be rolled back one by one
-        public bool Undoable { get { return J.B(Data, "undoable") && (Applied || Status == "partial"); } }
+        public bool Undoable { get { return J.B(Data, "undoable"); } }
     }
 
     class GroupBox2
@@ -116,7 +140,7 @@ namespace Pckit
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             FontSize = 14;
-            Background = Res("Bg");
+            Background = Res("Bg"); Foreground = Res("Txt");
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
@@ -217,6 +241,9 @@ namespace Pckit
             if (!neverShown) AskConsentOnce();   // при запуске в трей окно не показывается — спросим в следующий раз
             Telemetry.Send("start", null);
             await CheckUpdates();
+            updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+            updateTimer.Tick += async (sender, args) => await CheckUpdates();
+            updateTimer.Start();
         }
 
         // scan step rows: key -> (spinner holder, check icon, text)
@@ -337,6 +364,7 @@ namespace Pckit
             brand.Children.Add(new TextBlock { Text = "  " + App.Version, FontSize = 12, Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Center });
             nav.Children.Add(brand);
             navPc = NavItem("", "Мой ПК", ShowMyPc);
+            navAdvisor = NavItem("\uE897", "Помощник", ShowAdvisor);
             navSet = NavItem("", "Настройки", ShowSettings);
             navClean = NavItem("", "Чистка", ShowClean);
             navStart = NavItem("", "Автозагрузка", ShowStartup);
@@ -349,10 +377,10 @@ namespace Pckit
             navMon.Unchecked += (s, e) => StopMonitor();
             navGame = NavItem("", "Игровой режим", ShowGameMode);
             navGame.Unchecked += (s, e) => gmStatus = null;
-            foreach (var n in new[] { navPc, navSet, navGame, navMon, navFps, navCheck, navClean, navApps, navStart, navUndo }) nav.Children.Add(n);
+            foreach (var n in new[] { navPc, navAdvisor, navSet, navGame, navMon, navFps, navCheck, navClean, navApps, navStart, navUndo }) nav.Children.Add(n);
             nav.Children.Add(new Border { Height = 1, Background = Res("Line"), Margin = new Thickness(12, 10, 12, 10) });
             nav.Children.Add(navFeedback);
-            shell.Children.Add(nav);
+            shell.Children.Add(new ScrollViewer { Content = nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
             var right = new Grid { Margin = new Thickness(8, 16, 16, 16) };
             right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -388,14 +416,42 @@ namespace Pckit
         RadioButton navFeedback;
         List<Dictionary<string, object>> news = new List<Dictionary<string, object>>();
 
+        DispatcherTimer updateTimer;
+        Dictionary<string, object> availableUpdate;
+        bool checkingUpdates;
         async Task CheckUpdates()
         {
-            var info = await Telemetry.CheckUpdate();
-            if (info == null) return;
-            news = J.A(info, "announcements").Where(a => !cfg.SeenNews.Contains((int)J.N(a, "id"))).ToList();
-            if (navPc.IsChecked == true && news.Count > 0) ShowMyPc();
-            var latest = J.O(info, "latest");
-            if (latest != null) ShowUpdateBanner(latest);
+            if (checkingUpdates) return;
+            checkingUpdates = true;
+            try
+            {
+                var info = await Telemetry.CheckUpdate();
+                if (info == null && neverShown)
+                {
+                    // Wi-Fi may still be connecting at sign-in.
+                    await Task.Delay(TimeSpan.FromMinutes(1));
+                    info = await Telemetry.CheckUpdate();
+                }
+                if (info == null || reallyExit) return;
+                news = J.A(info, "announcements").Where(a => !cfg.SeenNews.Contains((int)J.N(a, "id"))).ToList();
+                if (navPc.IsChecked == true && news.Count > 0) ShowMyPc();
+                var latest = J.O(info, "latest");
+                string version = J.S(latest, "version");
+                availableUpdate = UpdateNotice.Newer(App.Version, version) ? latest : null;
+                bannerHost.Children.Clear();
+                if (availableUpdate == null) return;
+                ShowUpdateBanner(latest);
+                if (tray == null || !UpdateNotice.ShouldNotify(cfg, version, !IsVisible || WindowState == WindowState.Minimized)) return;
+                try
+                {
+                    tray.ShowBalloonTip(10000, "Доступна Nolagi " + version,
+                        "Нажмите, чтобы открыть программу и выбрать «Обновить».", System.Windows.Forms.ToolTipIcon.Info);
+                    cfg.NotifiedVersion = version;
+                    cfg.Save();
+                }
+                catch (Exception ex) { Telemetry.Error("update-notice", ex.GetType().Name); }
+            }
+            finally { checkingUpdates = false; }
         }
 
         void ShowUpdateBanner(Dictionary<string, object> rel)
@@ -420,6 +476,11 @@ namespace Pckit
 
         async Task DoUpdate(Dictionary<string, object> rel)
         {
+            if ((tracker != null && tracker.Recording) || gm.Game != null)
+            {
+                MessageBox.Show(this, "Завершите замер и игровой сеанс перед перезапуском Nolagi.", "Nolagi");
+                return;
+            }
             var ov = ShowOverlay("Обновляю Nolagi до " + J.S(rel, "version"));
             ov.Wait.Text = "Скачиваю новую версию с сервера. Программа перезапустится сама.";
             ov.Progress(0, 1, "Скачивание…");
@@ -591,8 +652,8 @@ namespace Pckit
 
             // consent can be changed at any time, not only in the first-run dialog
             var stats = new CheckBox { Style = St("Chk"), IsChecked = cfg.Consent, Margin = new Thickness(4, 18, 0, 0) };
-            stats.Content = new TextBlock { Text = "Отправлять автору статистику: ник, процессор, видеокарту, объём памяти, версию Windows и какие настройки применились. Подробно — в PRIVACY.md на странице программы.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 0, 0), FontSize = 13, MaxWidth = 580 };
-            stats.Click += (s, e) => { cfg.Consent = stats.IsChecked == true; cfg.Save(); };
+            stats.Content = new TextBlock { Text = "Отправлять автору статистику: ник, процессор, видеокарту, объём памяти, версию Windows, запуски, результаты применения и отката настроек и тексты ошибок. Подробно — в PRIVACY.md на странице программы.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 0, 0), FontSize = 13, MaxWidth = 580 };
+            stats.Click += (s, e) => { SaveConsent(stats.IsChecked == true); stats.IsChecked = cfg.Consent; };
             sp.Children.Add(stats);
             SetPage(PageFrame("Написать автору", "Сообщение придёт автору Nolagi.", sp));
         }
@@ -660,18 +721,86 @@ namespace Pckit
             wrap.Children.Add(tile("", "Dota 2", J.B(hw, "dota") ? "Найдена" : "Не найдена", null));
             if (J.B(hw, "laptop")) wrap.Children.Add(tile("", "Тип", "Ноутбук", "Играйте от сети"));
 
-            int fit = items.Count(i => i.Fits);
-            int on = items.Count(i => i.Fits && i.Applied);
+            int suggested = items.Count(CanSelectRecommendation);
+            int partial = items.Count(i => VisibleInMode(i) && i.Status == "partial");
+            int reversible = items.Count(i => i.Undoable);
             var st = new StackPanel();
-            st.Children.Add(new TextBlock { Text = "Состояние настроек", FontSize = 13, Foreground = Res("Mut"), Margin = new Thickness(0, 0, 0, 6) });
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(new TextBlock { Text = on.ToString(), FontSize = 30, FontWeight = FontWeights.SemiBold });
-            line.Children.Add(new TextBlock { Text = "  из " + fit + " настроек включено", FontSize = 15, Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) });
-            st.Children.Add(line);
-            var bar = new ProgressBar { Style = St("Bar"), Maximum = Math.Max(1, fit), Value = 0, Margin = new Thickness(0, 10, 0, 8) };
-            st.Children.Add(bar);
-            AnimateBar(bar, on);
-            st.Children.Add(new TextBlock { Text = undoCount > 0 ? "Изменений Nolagi, которые можно откатить: " + undoCount : "Nolagi ещё ничего не менял на этом ПК", FontSize = 13, Foreground = Res("Mut") });
+            st.Children.Add(T(suggested == 0 ? "Новых рекомендаций нет" : "Рекомендации для этого ПК", 19, "Txt", FontWeights.SemiBold));
+            var guide = T(suggested == 0
+                ? "Можно оставить настройки как есть. Если игра идёт рывками, запишите одну минуту в проблемной сцене."
+                : "Запишите минуту игры, измените одну настройку и повторите тот же маршрут. Сравните средний FPS и 1% low.", 14, "Mut");
+            guide.Margin = new Thickness(0, 4, 0, 12);
+            st.Children.Add(guide);
+            var links = new WrapPanel();
+            var measure = Btn("Замер FPS", "Primary");
+            measure.Click += (s, e) => navFps.IsChecked = true;
+            links.Children.Add(measure);
+            var ask = Btn("Что улучшить?");
+            ask.Margin = new Thickness(8, 0, 0, 4);
+            ask.Click += (sender, args) => navAdvisor.IsChecked = true;
+            links.Children.Add(ask);
+            if (suggested > 0)
+            {
+                var quick = Btn("Применить рекомендации", "Primary");
+                quick.Margin = new Thickness(8, 0, 0, 4);
+                quick.Click += async (sender, args) =>
+                {
+                    navSet.IsChecked = true;
+                    curSection = SuggestedFilter;
+                    search.Text = "";
+                    ApplyFilter();
+                    var chosen = items.Where(CanSelectRecommendation).ToList();
+                    if (chosen.Count > 0 && ReviewChanges(chosen, false))
+                        await RunWithOverlay("Применяю рекомендации", "apply", chosen.Select(i => i.Id).ToList());
+                };
+                links.Children.Add(quick);
+            }
+            Action<string, string, int> shortcut = (label, key, count) =>
+            {
+                if (count == 0) return;
+                var button = Btn(label + "  " + count);
+                button.Margin = new Thickness(8, 0, 0, 4);
+                button.Click += (s, e) =>
+                {
+                    curSection = key;
+                    navSet.IsChecked = true;
+                    search.Text = "";
+                    ApplyFilter();
+                };
+                links.Children.Add(button);
+            };
+            shortcut("★ Рекомендации", SuggestedFilter, suggested);
+            shortcut("Частично", PartialFilter, partial);
+            shortcut("Можно откатить", UndoFilter, reversible);
+            st.Children.Add(links);
+            var status = T("Задано в Windows · " + items.Count(i => i.Applied) + "     Записей в журнале отката · " + undoCount, 12.5, "Mut");
+            status.Margin = new Thickness(0, 8, 0, 0);
+            st.Children.Add(status);
+            var preferences = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var dark = Btn(cfg.Dark ? "Светлая тема" : "Тёмная тема", "Link");
+            dark.Click += (sender, args) =>
+            {
+                cfg.Dark = !cfg.Dark;
+                if (!cfg.Save()) { cfg.Dark = !cfg.Dark; MessageBox.Show(this, "Не удалось сохранить тему.", "Nolagi"); return; }
+                var selected = items.Where(i => i.Check != null && i.Check.IsChecked == true).Select(i => i.Id).ToList();
+                Application.Current.Resources = App.Theme(cfg.Dark);
+                Background = Res("Bg"); Foreground = Res("Txt");
+                root.Children.Remove(shell);
+                settingsPage = null;
+                BuildShell();
+                if (availableUpdate != null) ShowUpdateBanner(availableUpdate);
+                if (selected.Count > 0)
+                {
+                    settingsPage = BuildSettingsPage();
+                    foreach (var i in items.Where(i => selected.Contains(i.Id))) i.Check.IsChecked = true;
+                }
+            };
+            preferences.Children.Add(dark);
+            var notify = Btn("Автозапуск и уведомления", "Link");
+            notify.Margin = new Thickness(20, 0, 0, 0);
+            notify.Click += (sender, args) => navGame.IsChecked = true;
+            preferences.Children.Add(notify);
+            st.Children.Add(preferences);
             var stCard = Card(st);
             stCard.Margin = new Thickness(0, 0, 12, 12);
             stCard.MaxWidth = 868;
@@ -694,7 +823,7 @@ namespace Pckit
 
         TextBox search;
         TextBlock selInfo;
-        string selAllNote = "";   // what «Выбрать всё» left out and why
+        string selAllNote = "";
         Button applyBtn, undoSelBtn, clearBtn;
         Grid settingsPage;
         StackPanel settingsList;
@@ -703,6 +832,8 @@ namespace Pckit
         // big sections on top of «Настройки»; small groups from actions.json are mapped into them
         static readonly string[] Sections = { "Игры", "Видеокарта", "Производительность", "Система", "Приватность и ИИ", "На свой риск" };
         const string RiskSection = "На свой риск";
+        const string SuggestedFilter = "★ Рекомендации", PartialFilter = "Частично", UndoFilter = "Можно откатить";
+        static bool IsStateFilter(string key) { return key == SuggestedFilter || key == PartialFilter || key == UndoFilter; }
         string curSection = "";                       // "" = all
         Dictionary<string, Button> sectionTabs = new Dictionary<string, Button>();
         List<Dictionary<string, object>> myths = new List<Dictionary<string, object>>();
@@ -792,7 +923,7 @@ namespace Pckit
             }
             catch (Exception ex) { head = "Ошибка: " + ex.Message; }
             ov.Done(head, lines, high ? "Действует со следующего запуска игры. Отменить — здесь же или во вкладке «Откат»." : "Действует со следующего запуска игры.");
-            LoadPriorityPanel();
+            if (cfg.Expert) LoadPriorityPanel();
         }
 
         static string SectionOf(string group)
@@ -842,7 +973,7 @@ namespace Pckit
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 head.ColumnDefinitions.Add(new ColumnDefinition());
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var gc = new CheckBox { Style = St("Chk"), IsThreeState = false, ToolTip = "Выбрать всё в этой категории" };
+                var gc = new CheckBox { Style = St("Chk"), IsThreeState = false, ToolTip = "Отметить рекомендации категории" };
                 var gname = new TextBlock { Text = g.Name, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 var cnt = new TextBlock { FontSize = 13, Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(gname, 1); Grid.SetColumn(cnt, 2);
@@ -850,12 +981,10 @@ namespace Pckit
                 var grp = g;
                 gc.Click += (s, e) =>
                 {
-                    // partly selected -> select all; all selected -> clear (WPF itself would turn «partly» into «none»).
-                    // «На свой риск» сюда не входит: каждую такую настройку отмечают сами, с подтверждением
-                    var safe = VisibleEnabled(grp).Where(it => !IsRisky(it)).ToList();
+                    var safe = VisibleEnabled(grp).Where(CanSelectRecommendation).ToList();
                     bool on = safe.Any(it => it.Check.IsChecked != true);
                     if (on) foreach (var it in safe) it.Check.IsChecked = true;
-                    else foreach (var it in VisibleEnabled(grp)) it.Check.IsChecked = false;
+                    else foreach (var it in safe) it.Check.IsChecked = false;
                     RefreshSelection();
                 };
                 g.Check = gc; g.Count = cnt;
@@ -905,7 +1034,7 @@ namespace Pckit
             var pp = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
             var ph = new StackPanel { Margin = new Thickness(4, 0, 0, 8) };
             ph.Children.Add(new TextBlock { Text = "Высокий приоритет для других игр", FontSize = 18, FontWeight = FontWeights.SemiBold });
-            ph.Children.Add(new TextBlock { Text = "Как в Process Lasso, но без программы в фоне: Windows сама даёт игре высокий приоритет процессора при каждом запуске. Фон реже отнимает процессор — меньше редких просадок. CS2 и Dota 2 настраиваются выше. Всё откатывается.", FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap });
+            ph.Children.Add(new TextBlock { Text = "Windows будет повышать приоритет игры при запуске. На загруженном процессоре это может помешать звуку, голосовой связи или записи. Проверьте одну игру и сравните 1% low. Для CS2 и Dota 2 используйте настройки выше.", FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap });
             pp.Children.Add(ph);
             prioBody = new StackPanel();
             pp.Children.Add(new Border { Background = Res("Card"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 10, 16, 12), Child = prioBody });
@@ -914,21 +1043,35 @@ namespace Pckit
             for (int i = 0; i < groups.Count; i++) if (SectionOf(groups[i].Name) == "Игры") lastGames = settingsList.Children.IndexOf(groups[i].Panel);
             if (lastGames >= 0) settingsList.Children.Insert(lastGames + 1, pp);
             else settingsList.Children.Insert(0, pp);
-            LoadPriorityPanel();
+            if (cfg.Expert) LoadPriorityPanel();
 
             // section tabs: «Все» + one per section that has settings
             sectionTabs.Clear();
             var tabs = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-            foreach (var sec in new[] { "" }.Concat(Sections))
+            foreach (var sec in new[] { "", SuggestedFilter, PartialFilter, UndoFilter }.Concat(Sections))
             {
                 string s0 = sec;
-                if (s0.Length > 0 && !groups.Any(g => SectionOf(g.Name) == s0)) continue;
+                if (s0.Length > 0 && !IsStateFilter(s0) && !groups.Any(g => SectionOf(g.Name) == s0)) continue;
                 var b = Btn(s0.Length == 0 ? "Все" : s0);
                 b.Margin = new Thickness(0, 0, 4, 6); b.Padding = new Thickness(9, 4, 9, 4); b.FontSize = 12.5;
                 b.Click += (s, e) => { curSection = s0; search.Text = ""; ApplyFilter(); };
                 sectionTabs[s0] = b;
                 tabs.Children.Add(b);
             }
+            var expert = new CheckBox { Style = St("Chk"), IsChecked = cfg.Expert, Margin = new Thickness(8, 4, 0, 6) };
+            expert.Content = T("  Экспертный режим", 13);
+            expert.ToolTip = "Показывает настройки, которые требуют ручного тестирования. Откат доступен в обоих режимах.";
+            expert.Click += (sender, args) =>
+            {
+                cfg.Expert = expert.IsChecked == true;
+                if (!cfg.Save()) { cfg.Expert = !cfg.Expert; expert.IsChecked = cfg.Expert; MessageBox.Show(this, "Не удалось сохранить режим.", "Nolagi"); return; }
+                if (cfg.Expert) LoadPriorityPanel();
+                if (!cfg.Expert) foreach (var it in items.Where(IsRisky)) it.Check.IsChecked = false;
+                curSection = "";
+                UpdateGroupCounts();
+                ApplyFilter();
+            };
+            tabs.Children.Add(expert);
             UpdateGroupCounts();
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = settingsList, Padding = new Thickness(0, 0, 8, 0) };
@@ -944,29 +1087,24 @@ namespace Pckit
             search.TextChanged += (s, e) => { hint.Visibility = search.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; ApplyFilter(); };
             top.Children.Add(search); top.Children.Add(hint);
             var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var selAll = new Button { Content = "Выбрать всё", Style = St("Link"), Margin = new Thickness(0, 0, 18, 0) };
+            var selAll = new Button { Content = "Отметить ★ в разделе", Style = St("Link"), Margin = new Thickness(0, 0, 18, 0) };
             selAll.Click += (s, e) =>
             {
-                int risky = 0, notFit = 0, done = 0;
-                foreach (var it in items)
-                {
-                    if (it.Row.Visibility != Visibility.Visible) continue;
-                    if (!it.Check.IsEnabled) notFit++;
-                    else if (it.Applied) done++;
-                    else if (IsRisky(it)) risky++;
-                    else it.Check.IsChecked = true;
-                }
-                var parts = new List<string>();
-                if (done > 0) parts.Add(done + " уже включено");
-                if (risky > 0) parts.Add(risky + " «на свой риск» — отметьте вручную");
-                if (notFit > 0) parts.Add(notFit + " не подходят этому ПК");
-                selAllNote = parts.Count > 0 ? "Не отмечено: " + string.Join(", ", parts) : "";
+                var matches = items.Where(it => it.Row.Visibility == Visibility.Visible && CanSelectRecommendation(it)).ToList();
+                foreach (var it in matches) it.Check.IsChecked = true;
+                selAllNote = matches.Count == 0 ? "В разделе нет новых рекомендаций." : "";
                 RefreshSelection();
             };
-            selAll.ToolTip = "Отмечает все невключённые настройки. Не отмечает «на свой риск» (их выбирайте сами) и те, что не подходят этому ПК";
-            var selRec = new Button { Content = "Выбрать подходящие мне ★", Style = St("Link") };
-            selRec.ToolTip = "Только то, что Nolagi советует для вашего железа";
-            selRec.Click += (s, e) => { foreach (var it in items) if (it.Check.IsEnabled && !it.Applied && J.B(it.Data, "recommended") && !IsRisky(it)) it.Check.IsChecked = true; RefreshSelection(); };
+            selAll.ToolTip = "Отмечает новые рекомендации среди видимых настроек";
+            var selRec = new Button { Content = "Отметить все ★", Style = St("Link") };
+            selRec.ToolTip = "Отмечает новые рекомендации во всех разделах";
+            selRec.Click += (s, e) =>
+            {
+                var matches = items.Where(CanSelectRecommendation).ToList();
+                foreach (var it in matches) it.Check.IsChecked = true;
+                selAllNote = matches.Count == 0 ? "Новых рекомендаций для этого ПК нет." : "";
+                RefreshSelection();
+            };
             tools.Children.Add(selAll); tools.Children.Add(selRec);
             Grid.SetColumn(tools, 2);
             top.Children.Add(tools);
@@ -999,12 +1137,26 @@ namespace Pckit
             Grid.SetRow(tabs, 1); body.Children.Add(tabs);
             Grid.SetRow(sv, 2); body.Children.Add(sv);
             ApplyFilter();
-            return PageFrame("Настройки", "Отметьте галочками то, что хотите включить, и нажмите «Применить». Зелёная метка — настройка уже включена.", body, bottom);
+            return PageFrame("Настройки", "Отметьте нужные настройки и нажмите «Применить». Метка ★ показывает рекомендации для этого ПК.", body, bottom);
         }
 
         static bool IsRisky(ActionItem it)
         {
-            return J.S(it.Data, "danger").Length > 0 || J.B(it.Data, "expert") || J.S(it.Data, "risk") == "high";
+            return J.B(it.Data, "danger") || J.B(it.Data, "expert") || J.S(it.Data, "risk") != "low";
+        }
+
+        static bool CanSelectRecommendation(ActionItem it)
+        {
+            return it.Fits && !it.Applied && J.B(it.Data, "recommended") && !IsRisky(it);
+        }
+
+        bool ConfirmRiskySelection(ActionItem it)
+        {
+            if (!CanApply(it) || !IsRisky(it)) return true;
+            string details = string.Join("\n\n", new[] { J.S(it.Data, "effect"), J.S(it.Data, "note") }.Where(s => s.Length > 0));
+            string msg = "«" + it.Title + "» — настройка для ручной проверки.\n\n" + details
+                + "\n\nПрименяйте такие настройки по одной и проверяйте игру после каждой. Отметить?";
+            return MessageBox.Show(this, msg, "Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         }
 
         Border BuildRow(ActionItem it)
@@ -1017,32 +1169,26 @@ namespace Pckit
             var chk = new CheckBox { Style = St("Chk"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
             chk.Checked += (s, e) => RefreshSelection();
             chk.Unchecked += (s, e) => RefreshSelection();
-            // «на свой риск»: каждую — только с подтверждением (Click = только щелчок человека, не «Выбрать всё»)
-            if (IsRisky(it))
-                chk.Click += (s, e) =>
-                {
-                    if (chk.IsChecked != true || it.Applied) return;
-                    string rEff = J.S(it.Data, "effect"), rNote = J.S(it.Data, "note");
-                    string msg = "«" + it.Title + "» — настройка на свой риск.\n\n" + (rEff.Length > 0 ? rEff + "\n\n" : "")
-                        + (rNote.Length > 0 ? rNote + "\n\n" : "")
-                        + "Если после неё появятся фризы, зависания или чёрный экран — откатите её. Включайте такие настройки по одной и проверяйте игру после каждой.\n\nОтметить?";
-                    if (MessageBox.Show(this, msg, "Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) chk.IsChecked = false;
-                };
+            chk.Click += (s, e) => { if (chk.IsChecked == true && !ConfirmRiskySelection(it)) chk.IsChecked = false; };
             it.Check = chk;
 
             var text = new StackPanel();
             var titleLine = new WrapPanel();
             titleLine.Children.Add(new TextBlock { Text = it.Title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0), TextWrapping = TextWrapping.Wrap });
             if (J.B(it.Data, "recommended") && it.Fits) titleLine.Children.Add(Pill("★ подходит вам", "AccSoft", "Acc", J.S(it.Data, "reason")));
-            if (IsRisky(it)) titleLine.Children.Add(Pill("на свой риск", "WarnSoft", "Warn", J.S(it.Data, "danger")));
+            if (IsRisky(it)) titleLine.Children.Add(Pill(J.B(it.Data, "danger") ? "на свой риск" : "ручная проверка", "WarnSoft", "Warn", J.S(it.Data, "note")));
             text.Children.Add(titleLine);
+            string reason = J.S(it.Data, "reason");
+            if (it.Fits && reason.Length > 0 && reason != "по желанию" && reason != "требует ручного выбора")
+                text.Children.Add(T(reason, 13, J.B(it.Data, "recommended") ? "Acc" : "Warn"));
             string what = J.S(it.Data, "what");
             if (what.Length > 0) text.Children.Add(new TextBlock { Text = what, Foreground = Res("Mut"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             string eff = J.S(it.Data, "effect");
             if (eff.Length > 0) text.Children.Add(new TextBlock { Text = "Что даст: " + eff, Foreground = Res("Mut"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0), Opacity = 0.9 });
+            string setupNote = J.S(it.Data, "note");
+            if (setupNote.Length > 0) text.Children.Add(new TextBlock { Text = setupNote, Foreground = Res("Mut"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             if (!it.Fits)
             {
-                chk.IsEnabled = false;
                 text.Children.Add(new TextBlock { Text = "Не подходит этому ПК: " + J.S(it.Data, "notFit"), Foreground = Res("Warn"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
                 text.Opacity = 0.6;
             }
@@ -1055,14 +1201,14 @@ namespace Pckit
             g.Children.Add(chk); g.Children.Add(text); g.Children.Add(bb);
 
             var row = new Border { Padding = new Thickness(16, 12, 16, 12), BorderBrush = Res("Line"), Child = g, Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            row.MouseEnter += (s, e) => row.Background = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
+            row.MouseEnter += (s, e) => row.Background = Res("Bg");
             row.MouseLeave += (s, e) => row.Background = Brushes.Transparent;
             row.MouseLeftButtonUp += (s, e) =>
             {
                 if (!chk.IsEnabled || e.OriginalSource is CheckBox) return;
                 var src = e.OriginalSource as DependencyObject;
                 while (src != null && src != row) { if (src == chk) return; src = VisualTreeHelper.GetParent(src); }
-                chk.IsChecked = chk.IsChecked != true;
+                chk.IsChecked = chk.IsChecked != true && ConfirmRiskySelection(it);
                 RefreshSelection();
             };
             it.Row = row;
@@ -1081,9 +1227,11 @@ namespace Pckit
         void UpdateBadge(ActionItem it)
         {
             string st = it.Status;
+            it.Check.IsEnabled = (it.Fits && !it.Applied) || it.Undoable;
             it.BadgeBox.ToolTip = (st == "applied" || st == "partial") && !it.Undoable
-                ? "Включено не через Nolagi (вручную или другой программой) — откатить здесь нельзя" : null;
-            if (st == "applied") { it.Badge.Text = "✓ Включено"; it.Badge.Foreground = Res("Ok"); it.BadgeBox.Background = Res("OkSoft"); }
+                ? "Нет записи в журнале Nolagi для отката" : (object)J.S(it.Data, "checkDetail");
+            if (it.Undoable) it.BadgeBox.ToolTip = "Есть запись для отката в журнале Nolagi. " + J.S(it.Data, "checkDetail");
+            if (st == "applied") { it.Badge.Text = "✓ Задано"; it.Badge.Foreground = Res("Ok"); it.BadgeBox.Background = Res("OkSoft"); }
             else if (st == "partial") { it.Badge.Text = "Частично"; it.Badge.Foreground = Res("Warn"); it.BadgeBox.Background = Res("WarnSoft"); }
             else if (st == "notfit") { it.Badge.Text = "Не подходит"; it.Badge.Foreground = Res("Mut"); it.BadgeBox.Background = Res("Bg"); }
             else { it.Badge.Text = "Выключено"; it.Badge.Foreground = Res("Mut"); it.BadgeBox.Background = Res("Bg"); }
@@ -1093,33 +1241,55 @@ namespace Pckit
         {
             foreach (var g in groups)
             {
-                int fit = g.Items.Count(i => i.Fits);
-                g.Count.Text = "включено " + g.Items.Count(i => i.Fits && i.Applied) + " из " + fit;
+                int fit = g.Items.Count(i => VisibleInMode(i) && i.Fits);
+                g.Count.Text = "включено " + g.Items.Count(i => VisibleInMode(i) && i.Fits && i.Applied) + " из " + fit;
             }
             foreach (var kv in sectionTabs)
             {
                 if (kv.Key.Length == 0) continue;
-                var all = groups.Where(g => SectionOf(g.Name) == kv.Key).SelectMany(g => g.Items).Where(i => i.Fits).ToList();
+                if (IsStateFilter(kv.Key))
+                {
+                    int count = items.Count(i => VisibleInMode(i) && MatchesState(i, kv.Key));
+                    kv.Value.Content = kv.Key + " " + count;
+                    kv.Value.IsEnabled = count > 0 || curSection == kv.Key;
+                    continue;
+                }
+                var section = groups.Where(g => SectionOf(g.Name) == kv.Key).SelectMany(g => g.Items).Where(VisibleInMode).ToList();
+                kv.Value.Visibility = section.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                var all = section.Where(i => i.Fits).ToList();
                 kv.Value.Content = kv.Key + " " + all.Count(i => i.Applied) + "/" + all.Count;
                 kv.Value.ToolTip = "Включено " + all.Count(i => i.Applied) + " из " + all.Count + " подходящих этому ПК";
             }
         }
 
+        bool VisibleInMode(ActionItem it) { return cfg.Expert || !IsRisky(it) || it.Undoable; }
+        bool CanApply(ActionItem it) { return it.Fits && !it.Applied && (cfg.Expert || !IsRisky(it)); }
+
+        static bool MatchesState(ActionItem item, string key)
+        {
+            if (key == SuggestedFilter) return CanSelectRecommendation(item);
+            if (key == PartialFilter) return item.Status == "partial";
+            if (key == UndoFilter) return item.Undoable;
+            return true;
+        }
+
         void ApplyFilter()
         {
             string q = (search.Text ?? "").Trim().ToLowerInvariant();
+            selAllNote = "";
+            if (IsStateFilter(curSection) && !items.Any(i => VisibleInMode(i) && MatchesState(i, curSection))) curSection = "";
             // search looks through all sections; otherwise only the chosen section is shown
             foreach (var kv in sectionTabs) kv.Value.Style = St(q.Length == 0 && kv.Key == curSection ? "Primary" : "Btn");
             if (mythPanel != null) mythPanel.Visibility = q.Length == 0 && (curSection == "" || curSection == RiskSection) ? Visibility.Visible : Visibility.Collapsed;
-            if (prioPanel != null) prioPanel.Visibility = (q.Length == 0 && (curSection == "" || curSection == "Игры")) || (q.Length > 0 && ("приоритет игр process lasso".Contains(q))) ? Visibility.Visible : Visibility.Collapsed;
+            if (prioPanel != null) prioPanel.Visibility = cfg.Expert && ((q.Length == 0 && (curSection == "" || curSection == "Игры")) || (q.Length > 0 && ("приоритет игр process lasso".Contains(q)))) ? Visibility.Visible : Visibility.Collapsed;
             if (settingsScroll != null) settingsScroll.ScrollToTop();
             foreach (var g in groups)
             {
-                bool inSection = q.Length > 0 || curSection == "" || SectionOf(g.Name) == curSection;
+                bool inSection = q.Length > 0 || curSection == "" || IsStateFilter(curSection) || SectionOf(g.Name) == curSection;
                 int vis = 0;
                 foreach (var it in g.Items)
                 {
-                    bool show = inSection && (q.Length == 0 || it.Title.ToLowerInvariant().Contains(q) || J.S(it.Data, "what").ToLowerInvariant().Contains(q) || g.Name.ToLowerInvariant().Contains(q));
+                    bool show = VisibleInMode(it) && inSection && (q.Length == 0 ? MatchesState(it, curSection) : it.Title.ToLowerInvariant().Contains(q) || J.S(it.Data, "what").ToLowerInvariant().Contains(q) || g.Name.ToLowerInvariant().Contains(q));
                     it.Row.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                     if (show) vis++;
                 }
@@ -1132,7 +1302,8 @@ namespace Pckit
         {
             if (applyBtn == null) return;
             var sel = items.Where(i => i.Check.IsChecked == true).ToList();
-            int toApply = sel.Count(i => !i.Applied);
+            int hidden = sel.Count(i => i.Row.Visibility != Visibility.Visible);
+            int toApply = sel.Count(CanApply);
             int toUndo = sel.Count(i => i.Undoable);
             applyBtn.Content = toApply > 0 ? "Применить (" + toApply + ")" : "Применить";
             applyBtn.IsEnabled = toApply > 0;
@@ -1140,18 +1311,16 @@ namespace Pckit
             undoSelBtn.IsEnabled = toUndo > 0;
             undoSelBtn.ToolTip = "Вернуть как было то, что включил Nolagi. Настройки, включённые вручную или другой программой, здесь не откатываются.";
             clearBtn.IsEnabled = sel.Count > 0;
-            if (sel.Count == 0) selAllNote = "";
-            selInfo.Text = sel.Count == 0 ? "Ничего не выбрано" : "Выбрано: " + sel.Count + (toApply > 0 ? " · включить " + toApply : "") + (toUndo > 0 ? " · откатить " + toUndo : "")
+            selInfo.Text = (sel.Count == 0 ? "Ничего не выбрано" : "Выбрано: " + sel.Count + (toApply > 0 ? " · включить " + toApply : "") + (toUndo > 0 ? " · откатить " + toUndo : ""))
+                + (hidden > 0 ? " · скрыто " + hidden : "")
                 + (selAllNote.Length > 0 ? "\n" + selAllNote : "");
             foreach (var g in groups)
             {
-                var en = VisibleEnabled(g);
-                var safe = en.Where(i => !IsRisky(i)).ToList();
-                int c = en.Count(i => i.Check.IsChecked == true);
+                var safe = VisibleEnabled(g).Where(CanSelectRecommendation).ToList();
                 int cs = safe.Count(i => i.Check.IsChecked == true);
-                g.Check.IsChecked = c == 0 ? (bool?)false : (safe.Count > 0 && cs == safe.Count && c >= cs ? (bool?)true : null);
-                g.Check.IsEnabled = safe.Count > 0 || c > 0;
-                g.Check.ToolTip = safe.Count == 0 && en.Count > 0 ? "Настройки «на свой риск» отмечаются только по одной" : "Выбрать всё в этой категории (кроме «на свой риск»)";
+                g.Check.IsChecked = cs == 0 ? (bool?)false : (cs == safe.Count ? (bool?)true : null);
+                g.Check.IsEnabled = safe.Count > 0;
+                g.Check.ToolTip = safe.Count == 0 ? "В категории нет новых рекомендаций" : "Отметить рекомендации категории";
             }
         }
 
@@ -1160,17 +1329,58 @@ namespace Pckit
             return g.Items.Where(i => i.Check.IsEnabled && i.Row.Visibility == Visibility.Visible).ToList();
         }
 
+        bool ReviewChanges(List<ActionItem> selected, bool undo)
+        {
+            if (tracker != null && tracker.Recording)
+            {
+                MessageBox.Show(this, "Сначала завершите замер FPS (Ctrl+F11), чтобы настройки не менялись во время записи.", "Nolagi", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
+            int hidden = selected.Count(i => i.Row.Visibility != Visibility.Visible);
+            int manual = selected.Count(IsRisky);
+            var dialog = new Window {
+                Owner = this, Title = "Nolagi", Width = Math.Min(580, SystemParameters.WorkArea.Width),
+                Height = Math.Min(540, SystemParameters.WorkArea.Height), WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Background = Res("Bg"), Foreground = Res("Txt"), FontFamily = FontFamily, ShowInTaskbar = false
+            };
+            var panel = new DockPanel { Margin = new Thickness(22) };
+            var header = new StackPanel();
+            header.Children.Add(T(undo ? "Вернуть прежние значения" : "Проверка перед применением", 20, "Txt", FontWeights.SemiBold));
+            header.Children.Add(T("Настроек в списке · " + selected.Count + (hidden > 0 ? "     Скрыто фильтром · " + hidden : ""), 14, "Mut"));
+            if (undo) header.Children.Add(T("Nolagi восстановит значения из журнала. Если вы меняли их вручную позже, эти изменения могут быть заменены.", 13, "Warn"));
+            else if (manual > 0) header.Children.Add(T("Требуют ручной проверки · " + manual + ". Меняйте их по одной и сравнивайте одну и ту же игровую сцену.", 13, "Warn"));
+            else header.Children.Add(T("Для сравнения плавности сначала запишите исходный результат во вкладке «Замер FPS».", 13, "Mut"));
+            DockPanel.SetDock(header, Dock.Top);
+            panel.Children.Add(header);
+            var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var cancel = Btn("К выбору");
+            cancel.IsCancel = true;
+            cancel.Margin = new Thickness(0, 0, 8, 0);
+            var confirm = Btn(undo ? "Откатить" : "Применить", !undo && manual > 0 ? "Danger" : "Primary");
+            confirm.Click += (sender, args) => dialog.DialogResult = true;
+            buttons.Children.Add(cancel); buttons.Children.Add(confirm);
+            DockPanel.SetDock(buttons, Dock.Bottom); panel.Children.Add(buttons);
+            var list = new StackPanel();
+            foreach (var it in selected.OrderByDescending(i => !undo && IsRisky(i)))
+            {
+                var entry = new StackPanel { Margin = new Thickness(0, 10, 8, 0) };
+                entry.Children.Add(T(it.Title, 14, "Txt", FontWeights.SemiBold));
+                string label = it.Group + (it.Row.Visibility == Visibility.Visible ? "" : " · скрыто фильтром");
+                if (!undo && IsRisky(it)) label += " · ручная проверка";
+                entry.Children.Add(T(label, 12, !undo && IsRisky(it) ? "Warn" : "Mut"));
+                if (!undo && J.S(it.Data, "note").Length > 0) entry.Children.Add(T(J.S(it.Data, "note"), 13, "Mut"));
+                list.Children.Add(entry);
+            }
+            panel.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            dialog.Content = panel;
+            return dialog.ShowDialog() == true;
+        }
+
         async Task ApplySelected()
         {
-            var sel = items.Where(i => i.Check.IsChecked == true && !i.Applied).ToList();
+            var sel = items.Where(i => i.Check.IsChecked == true && CanApply(i)).ToList();
             if (sel.Count == 0) return;
-            // каждую «на свой риск» уже подтвердили при отметке; здесь — только напоминание, если их сразу много
-            var risky = sel.Where(IsRisky).ToList();
-            if (risky.Count > 1)
-            {
-                string list = string.Join("\n", risky.Select(r => "• " + r.Title));
-                if (MessageBox.Show(this, "Вы включаете сразу " + risky.Count + " настройки «на свой риск»:\n\n" + list + "\n\nЕсли после этого появятся фризы, будет непонятно, какая из них виновата. Надёжнее включать их по одной. Всё равно применить?", "Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            }
+            if (!ReviewChanges(sel, false)) return;
             await RunWithOverlay("Применяю настройки", "apply", sel.Select(i => i.Id).ToList());
         }
 
@@ -1178,6 +1388,7 @@ namespace Pckit
         {
             var sel = items.Where(i => i.Check.IsChecked == true && i.Undoable).ToList();
             if (sel.Count == 0) return;
+            if (!ReviewChanges(sel, true)) return;
             await RunWithOverlay("Откатываю настройки", "undo", sel.Select(i => i.Id).ToList());
         }
 
@@ -1192,12 +1403,12 @@ namespace Pckit
             string fatal = null;
             try
             {
-                res = await Bridge.Run(cmd, ids, m => Dispatcher.BeginInvoke(new Action(() =>
+                res = await Bridge.Run(cmd, ids, m =>
                 {
                     string t = J.S(m, "t");
-                    if (t == "progress") ov.Progress(J.N(m, "i"), J.N(m, "n"), J.S(m, "text"));
+                    if (t == "progress") Dispatcher.BeginInvoke(new Action(() => ov.Progress(J.N(m, "i"), J.N(m, "n"), J.S(m, "text"))));
                     else if (t == "item") { results.Add(new KeyValuePair<string, bool>(J.S(m, "id"), J.B(m, "ok"))); msgs[J.S(m, "id")] = J.S(m, "msg"); }
-                })));
+                });
             }
             catch (Exception ex) { fatal = ex.Message; }
 
@@ -1213,31 +1424,42 @@ namespace Pckit
                     it.Check.IsChecked = false;
                 }
                 UpdateGroupCounts();
-                RefreshSelection();
+                ApplyFilter();
             }
             // what was asked vs what is now really on (state re-read from Windows)
             var lines = new List<Tuple<bool, string, string>>();
+            var outcomes = new List<KeyValuePair<string, bool>>();
+            var fresh = new Dictionary<string, Dictionary<string, object>>();
+            if (res != null) foreach (var row in J.A(res, "actions")) fresh[J.S(row, "id")] = row;
             foreach (var id in ids)
             {
-                var it = items.FirstOrDefault(i => i.Id == id);
+                if (fatal != null && !msgs.ContainsKey(id)) continue;
                 string name = titles.ContainsKey(id) ? titles[id] : id;
-                bool ok = results.Any(r => r.Key == id && r.Value);
-                string msg = msgs.ContainsKey(id) ? msgs[id] : "";
-                if (cmd == "apply" && it != null && ok && !it.Applied) { ok = false; msg = "Windows не принял изменение — проверьте после перезагрузки"; }
-                if (cmd == "undo" && it != null && ok && it.Applied) { ok = false; msg = "осталось включённым"; }
+                string msg = msgs.ContainsKey(id) ? msgs[id] : "Нет результата операции";
+                Dictionary<string, object> row;
+                fresh.TryGetValue(id, out row);
+                bool ok = SettingResult.Confirmed(cmd, results.Any(r => r.Key == id && r.Value), row, ref msg);
+                outcomes.Add(new KeyValuePair<string, bool>(id, ok));
                 lines.Add(Tuple.Create(ok, name, msg));
             }
-            // stats first, then one combined error report for the whole run
-            if (cmd == "apply") Telemetry.Send("apply", results);
-            else if (cmd == "undo") Telemetry.Send("rollback", results);
+            if (outcomes.Count > 0)
+            {
+                cfg.RecordChanges(cmd, outcomes);
+                historyWriteFailed = !cfg.Save();
+                Telemetry.Send(cmd == "apply" ? "apply" : "rollback", outcomes);
+            }
             var errs = lines.Where(x => !x.Item1 && x.Item3.Length > 0).Select(x => x.Item2 + ": " + x.Item3).ToList();
             if (fatal != null) errs.Insert(0, fatal);
             if (errs.Count > 0) Telemetry.Error(cmd, string.Join("\n", errs));
 
             string head = fatal != null ? "Ошибка: " + fatal
                 : (cmd == "apply" ? "Применено " + lines.Count(l => l.Item1) + " из " + lines.Count : "Откачено " + lines.Count(l => l.Item1) + " из " + lines.Count);
-            string note = cmd == "apply" ? "Часть настроек (сеть, видеокарта, службы) полностью заработает после перезагрузки компьютера." : null;
-            if (cmd == "apply" && res != null && J.S(res, "restorePoint") == "failed") note = "Точку восстановления Windows создать не удалось, но всё можно вернуть во вкладке «Откат». " + note;
+            string note = null;
+            if (cmd == "apply" && res != null)
+            {
+                string point = J.S(res, "restorePointMessage");
+                note = (point.Length > 0 ? point + ". " : "") + "Часть настроек (сеть, видеокарта, службы) полностью заработает после перезагрузки компьютера.";
+            }
             ov.Done(head, lines, note);
         }
 
@@ -1976,6 +2198,7 @@ namespace Pckit
 
         // =================================================================== Откат
 
+        bool historyWriteFailed;
         void ShowUndo()
         {
             var sp = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
@@ -1983,7 +2206,13 @@ namespace Pckit
             c1.Children.Add(new TextBlock { Text = "Отдельные настройки", FontSize = 17, FontWeight = FontWeights.SemiBold });
             c1.Children.Add(new TextBlock { Text = "Во вкладке «Настройки» отметьте включённые пункты и нажмите «Откатить». Так можно вернуть только то, что мешает.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
             var goSet = Btn("Открыть настройки"); goSet.HorizontalAlignment = HorizontalAlignment.Left;
-            goSet.Click += (s, e) => navSet.IsChecked = true;
+            goSet.Click += (s, e) =>
+            {
+                curSection = UndoFilter;
+                navSet.IsChecked = true;
+                search.Text = "";
+                ApplyFilter();
+            };
             c1.Children.Add(goSet);
             var card1 = Card(c1); card1.Margin = new Thickness(0, 0, 0, 12);
             sp.Children.Add(card1);
@@ -1994,6 +2223,7 @@ namespace Pckit
             var all = Btn("Вернуть всё", "Danger"); all.HorizontalAlignment = HorizontalAlignment.Left; all.IsEnabled = undoCount > 0;
             all.Click += async (s, e) =>
             {
+                if (tracker != null && tracker.Recording) { MessageBox.Show(this, "Сначала завершите замер FPS (Ctrl+F11).", "Nolagi"); return; }
                 if (MessageBox.Show(this, "Вернуть все изменения Nolagi как было?", "Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 var ov = ShowOverlay("Возвращаю всё как было");
                 var lines = new List<Tuple<bool, string, string>>();
@@ -2007,7 +2237,10 @@ namespace Pckit
                     })));
                     undoCount = (int)J.N(r, "undoCount");
                     head = "Возвращено: " + J.N(r, "ok") + (J.N(r, "failed") > 0 ? ", не получилось: " + J.N(r, "failed") : "");
-                    Telemetry.Send("rollback", new[] { new KeyValuePair<string, bool>("ALL", J.N(r, "failed") == 0) });
+                    var outcome = new[] { new KeyValuePair<string, bool>("ALL", J.N(r, "failed") == 0 && undoCount == 0) };
+                    cfg.RecordChanges("undoall", outcome);
+                    historyWriteFailed = !cfg.Save();
+                    Telemetry.Send("rollback", outcome);
                     // что именно не вернулось — раньше в панель приходило только «откат: ошибка»
                     if (lines.Count > 0) Telemetry.Error("undoall", string.Join("; ", lines.Select(x => x.Item2 + ": " + x.Item3)));
                 }
@@ -2019,10 +2252,40 @@ namespace Pckit
             };
             c2.Children.Add(all);
             sp.Children.Add(Card(c2));
-            SetPage(PageFrame("Откат", "Всё, что меняет Nolagi, записывается — любое изменение можно отменить.", sp));
+            var changes = new StackPanel();
+            changes.Children.Add(T("История настроек", 17, "Txt", FontWeights.SemiBold));
+            changes.Children.Add(T("Последние 30 операций на этом ПК. История показывает результат на момент проверки, доступность отката определяет журнал.", 13, "Mut"));
+            if (historyWriteFailed) changes.Children.Add(T("Последнюю операцию пока не удалось сохранить в истории.", 13, "Warn"));
+            if (cfg.Changes.Count == 0) changes.Children.Add(T("Новые применения и откаты появятся здесь.", 13, "Mut"));
+            foreach (var change in cfg.Changes)
+            {
+                var rows = J.A(change, "rows");
+                string action = J.S(change, "command") == "apply" ? "Применение" : "Откат";
+                var details = new StackPanel();
+                foreach (var row in rows)
+                {
+                    string id = J.S(row, "id");
+                    bool ok = J.B(row, "ok");
+                    details.Children.Add(T((ok ? "✓  " : "Не подтверждено · ") + (id == "ALL" ? "Общий откат" : SettingName(id)), 13, ok ? "Txt" : "Warn"));
+                }
+                changes.Children.Add(new Expander { Header = J.S(change, "at") + "    " + action + "    " + rows.Count(r => J.B(r, "ok")) + " из " + rows.Count,
+                    Content = details, Foreground = Res("Txt"), Margin = new Thickness(0, 10, 0, 0) });
+            }
+            var card = Card(changes);
+            card.Margin = new Thickness(0, 12, 0, 0);
+            sp.Children.Add(card);
+            SetPage(PageFrame("Откат", "Верните отдельные настройки или все значения, сохранённые в журнале.", Scroll(sp)));
         }
 
         // =================================================================== first run: nick + consent
+
+        void SaveConsent(bool enabled)
+        {
+            cfg.Consent = enabled;
+            if (cfg.Save()) return;
+            cfg.Consent = false;
+            MessageBox.Show(this, "Не удалось сохранить выбор. Статистика отключена до закрытия программы. При следующем запуске может восстановиться прежнее значение.", "Nolagi", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
 
         void AskConsentOnce()
         {
@@ -2030,7 +2293,7 @@ namespace Pckit
             var dlg = new Window
             {
                 Owner = this, Title = "Nolagi", Width = 460, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Res("Bg"), FontFamily = FontFamily, FontSize = 14
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Res("Bg"), Foreground = Res("Txt"), FontFamily = FontFamily, FontSize = 14
             };
             var sp = new StackPanel { Margin = new Thickness(24) };
             sp.Children.Add(new TextBlock { Text = "Добро пожаловать!", FontSize = 20, FontWeight = FontWeights.SemiBold });
@@ -2039,7 +2302,7 @@ namespace Pckit
             sp.Children.Add(nick);
             // opt-in: the box starts empty, and closing the window with X means «no»
             var agree = new CheckBox { Style = St("Chk"), IsChecked = false, Margin = new Thickness(0, 16, 0, 0) };
-            agree.Content = new TextBlock { Text = "Отправлять автору статистику: ник, модель процессора и видеокарты, объём памяти, версию Windows и какие настройки применены. Сервер также видит ваш IP-адрес. Файлы и пароли не отправляются. Можно не включать — программа работает так же. Изменить выбор можно на вкладке «Написать автору».", TextWrapping = TextWrapping.Wrap, Width = 370, FontSize = 13 };
+            agree.Content = new TextBlock { Text = "Отправлять автору статистику: ник, модель процессора и видеокарты, объём памяти, версию Windows, запуски, результаты применения и отката настроек и тексты ошибок. Сервер также видит ваш IP-адрес. Файлы и пароли не отправляются. Можно не включать — программа работает так же. Изменить выбор можно на вкладке «Написать автору».", TextWrapping = TextWrapping.Wrap, Width = 370, FontSize = 13 };
             sp.Children.Add(agree);
             sp.Children.Add(new TextBlock { Text = "При каждом запуске Nolagi проверяет обновления; сервер анонимно считает, сколько ПК открыли программу за день — без ника и без сохранения IP.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Margin = new Thickness(0, 12, 0, 0) });
             // honest disclaimer: the program changes Windows settings
@@ -2053,9 +2316,8 @@ namespace Pckit
             dlg.Content = sp;
             dlg.ShowDialog();
             cfg.Nick = confirmed ? (nick.Text ?? "").Trim() : "";
-            cfg.Consent = confirmed && agree.IsChecked == true;
             cfg.Asked = true;
-            cfg.Save();
+            SaveConsent(confirmed && agree.IsChecked == true);
         }
     }
 }

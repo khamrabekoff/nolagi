@@ -49,8 +49,10 @@ try {
     Assert-That 'условие ramGbMax' (Test-PckitHwCondition -Cond ([pscustomobject]@{ ramGbMax = 8 }) -Hw $weak)
     Assert-That 'условие ssd неизвестен = не выполнено' (-not (Test-PckitHwCondition -Cond ([pscustomobject]@{ ssd = $false }) -Hw (New-Hw @{ SystemSsd = $null })))
 
+    Assert-That 'неизвестное число ядер не считается слабым CPU' (-not (Test-PckitHwCondition -Cond ([pscustomobject]@{ cpuCoresMax = 4 }) -Hw (New-Hw @{ CpuCores = 0 })))
+    Assert-That 'неизвестная память не считается 8 ГБ' (-not (Test-PckitHwCondition -Cond ([pscustomobject]@{ ramGbMax = 8 }) -Hw (New-Hw @{ RamGb = 0 })))
     $a = Get-PckitSmartAdvice -Action $byId['nv.cs2.power'] -Hw $desk
-    Assert-That 'NVIDIA-настройка рекомендована на RTX' ($a.Applicable -and $a.Recommended)
+    Assert-That 'RTX подходит для профиля NVIDIA, его эффект проверяется вручную' ($a.Applicable -and -not $a.Recommended)
     $a = Get-PckitSmartAdvice -Action $byId['nv.cs2.power'] -Hw $amd
     Assert-That 'NVIDIA-настройка не подходит AMD' (-not $a.Applicable -and $a.Reason -match 'NVIDIA') $a.Reason
     $a = Get-PckitSmartAdvice -Action $byId['cs2.autoexec'] -Hw $nocs
@@ -58,11 +60,11 @@ try {
     $a = Get-PckitSmartAdvice -Action $byId['power.throttling.off'] -Hw $lap
     Assert-That 'ноутбук: Power Throttling не рекомендуем' ($a.Applicable -and -not $a.Recommended -and $a.Reason -match 'батаре') $a.Reason
     $a = Get-PckitSmartAdvice -Action $byId['power.throttling.off'] -Hw $desk
-    Assert-That 'ПК: Power Throttling рекомендуем' ($a.Recommended)
+    Assert-That 'ПК: Power Throttling применяется по ручному выбору' ($a.Applicable -and -not $a.Recommended)
     $a = Get-PckitSmartAdvice -Action $byId['gpu.cs2.highperf'] -Hw $lap
     Assert-That 'две видеокарты: закрепить CS2 рекомендуем' ($a.Recommended)
     $a = Get-PckitSmartAdvice -Action $byId['gpu.cs2.highperf'] -Hw $desk
-    Assert-That 'одна видеокарта: закрепление по желанию' (-not $a.Recommended)
+    Assert-That 'одна видеокарта: закрепление недоступно' (-not $a.Applicable -and -not $a.Recommended)
     $a = Get-PckitSmartAdvice -Action $byId['visualfx.perf'] -Hw $weak
     Assert-That '8 ГБ: облегчённый интерфейс рекомендуем' ($a.Recommended)
     $a = Get-PckitSmartAdvice -Action $byId['svc.sysmain.off'] -Hw $weak
@@ -73,6 +75,15 @@ try {
     $plan = @(Get-PckitSmartPlan -Actions $actions -Hw $amd)
     Assert-That 'план: столько же строк, сколько действий' ($plan.Count -eq $actions.Count)
     Assert-That 'план AMD: ни одной NVIDIA-рекомендации' (@($plan | Where-Object { $_.Recommended -and $_.Action.id -like 'nv.*' }).Count -eq 0)
+    $intel = New-Hw @{ GpuVendor = 'intel'; GpuName = 'Intel UHD'; HybridGpu = $false }
+    $dual = New-Hw @{ HybridGpu = $false; GpuList = @('NVIDIA', 'AMD') }
+    Assert-That 'одна Intel GPU не требует выбора производительной карты' (-not (Get-PckitSmartAdvice -Action $byId['work.gpu'] -Hw $intel).Applicable)
+    Assert-That 'две дискретные GPU подходят для выбора карты' ((Get-PckitSmartAdvice -Action $byId['work.gpu'] -Hw $dual).Applicable)
+    foreach ($hw in $desk, $lap, $amd, $nocs, $weak, $intel, $dual) {
+        $automatic = @(Get-PckitSmartPlan -Actions $actions -Hw $hw | Where-Object Recommended)
+        $unsuitable = @($automatic | Where-Object { -not $_.Applicable -or $_.Action.risk -ne 'low' -or $_.Action.expert -or $_.Action.danger })
+        Assert-That ('массовый выбор применим: {0}, laptop={1}, RAM={2}' -f $hw.GpuName, $hw.Laptop, $hw.RamGb) ($unsuitable.Count -eq 0)
+    }
 
     # requires через движок: notfit в проверке и пропуск при применении
     $script:PckitHardwareCache = $amd
@@ -111,11 +122,20 @@ try {
     $r = Invoke-PckitStepCs2Cfg -Step $step -Journal $j -Run
     Assert-That 'cs2cfg: повторно — «уже так»' ($r.Message -eq 'уже так')
     Assert-That 'cs2cfg: проверка' ((Test-PckitVerifyCs2Cfg -Verify $null).Ok)
+    Assert-That 'cs2cfg: изменённый блок не принимается как применённый' (-not (Test-PckitVerifyCs2Cfg -Verify @{ lines = @('rate 196608') }).Ok)
     # пользователь дописал свою строку — откат убирает только блок pckit и не удаляет файл
     [IO.File]::AppendAllText($cfg, "bind x +jump`r`n")
     $rr = Restore-PckitJournal -Journal $j -Run
     $left = [IO.File]::ReadAllText($cfg)
     Assert-That 'cs2cfg: откат убрал только блок pckit' ($rr.Failed -eq 0 -and $left -match 'bind x \+jump' -and $left -notmatch 'pckit') $left
+    $previous = (@('bind f +use', $b2, 'bind x +jump', '') -join [Environment]::NewLine)
+    [IO.File]::WriteAllText($cfg, $previous)
+    $j = New-PckitJournal
+    [void](Invoke-PckitStepCs2Cfg -Step $step -Journal $j -Run)
+    [void](Restore-PckitJournal -Journal $j -Run)
+    Assert-That 'cs2cfg: откат вернул прежний блок и соседние строки' ([IO.File]::ReadAllText($cfg) -ceq $previous)
+    $withoutBlock = Remove-PckitCfgBlockText -Text $previous
+    Assert-That 'cs2cfg: удаление блока не склеивает команды' ($withoutBlock -ceq (@('bind f +use', 'bind x +jump', '') -join [Environment]::NewLine))
     # файл, в котором после отката ничего не осталось, удаляется (его создал pckit)
     Remove-Item -LiteralPath $cfg -Force
     $j = New-PckitJournal
@@ -273,6 +293,11 @@ try {
     Assert-That 'вердикт: ±3% = шум' ($v.Level -eq 'neutral' -and -not $v.SuggestUndo)
     $v = Get-PckitSmartVerdict -Rows @([pscustomobject]@{ Metric = 'Время в DPC'; Verdict = 'хуже' }) -FpsBefore $null -FpsAfter $null
     Assert-That 'вердикт: DPC хуже без FPS = предложить откат' ($v.SuggestUndo -and -not $v.FpsKnown)
+
+    $v = Get-PckitSmartVerdict -Rows @((1..6) | ForEach-Object { [pscustomobject]@{ Verdict = 'лучше' } }) -FpsBefore $fb -FpsAfter ([pscustomobject]@{ AvgFps = 460; Low1Fps = 150 })
+    Assert-That 'падение 1% low важнее роста среднего и вторичных метрик' ($v.Level -eq 'bad' -and $v.SuggestUndo)
+    $v = Get-PckitSmartVerdict -Rows @() -FpsBefore $fb -FpsAfter ([pscustomobject]@{ AvgFps = 450 })
+    Assert-That 'неполный замер не считается падением FPS' (-not $v.FpsKnown -and -not $v.SuggestUndo)
 
     # ---------- последняя партия ----------
     Save-PckitLastBatch -Since '2026-01-01T11:00:00' -Ids @('a', 'b')

@@ -64,10 +64,13 @@ namespace Pckit
         void InitGameMode()
         {
             if (startHidden || cfg.GameModeOn) EnsureTray();
+            if (neverShown && tray == null) ShowFromTray();
             // сначала вернуть то, что не вернул прошлый запуск (если он упал посреди игры), потом следить за играми
             Task.Run(() => GameModeEngine.RecoverAfterCrash())
                 .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { if (cfg.GameModeOn) StartGameMode(); })));
         }
+
+        string editingProfile = "";
 
         GameModeConfig GmSnapshot()
         {
@@ -75,6 +78,7 @@ namespace Pckit
             foreach (var g in GameRules.BuiltInGames.Keys) c.Games.Add(g);
             foreach (var g in cfg.Games) c.Games.Add(g);
             foreach (var kv in cfg.GameRules) c.Rules[kv.Key] = kv.Value;
+            foreach (var pair in cfg.Profiles) c.Profiles[pair.Key] = new Dictionary<string, string>(pair.Value, StringComparer.OrdinalIgnoreCase);
             return c;
         }
 
@@ -153,6 +157,7 @@ namespace Pckit
                 menu.Items.Add("Выход", null, (s, e) => { reallyExit = true; Close(); });
                 tray.ContextMenuStrip = menu;
                 tray.MouseClick += (s, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray(); };
+                tray.BalloonTipClicked += (s, e) => Dispatcher.BeginInvoke(new Action(ShowFromTray));
                 tray.Visible = true;
                 RenderGmStatus();
             }
@@ -237,7 +242,7 @@ namespace Pckit
             auto.Content = new TextBlock { Text = "Запускать Nolagi вместе с Windows (сразу в трей)", Margin = new Thickness(8, 0, 0, 0) };
             var autoNote = new TextBlock { FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 2, 0, 0) };
             autoNote.Text = Autostart.Available
-                ? "Тогда игровой режим сработает, даже если вы не открывали Nolagi. Окно не появляется — только значок у часов."
+                ? "Для уведомлений при входе в Windows включите автозапуск. Игровой режим включается отдельно."
                 : "Доступно в установленной версии Nolagi (из папки Program Files).";
             auto.Click += async (s, e) =>
             {
@@ -247,10 +252,24 @@ namespace Pckit
                 bool now = await Task.Run(() => { try { return Autostart.On; } catch { return false; } });
                 auto.IsChecked = now; auto.IsEnabled = true; autoCache = now;
                 if (!ok) { autoNote.Text = "Не получилось изменить автозапуск. Попробуйте ещё раз."; autoNote.Foreground = Res("Bad"); }
-                else if (want && !cfg.GameModeOn) { SetGameMode(true); on.IsChecked = true; }
+                else autoNote.Text = now ? "При входе в Windows проверим обновления. Игровой режим включается отдельно." : "Проверка обновлений при открытии Nolagi.";
             };
             main.Children.Add(auto);
             main.Children.Add(autoNote);
+            var notify = new CheckBox { Style = St("Chk"), IsChecked = cfg.NotifyUpdates, Margin = new Thickness(0, 12, 0, 0) };
+            notify.Content = T("  Уведомлять о новой версии в трее", 14);
+            notify.Click += (sender, args) =>
+            {
+                cfg.NotifyUpdates = notify.IsChecked == true;
+                if (!cfg.Save())
+                {
+                    cfg.NotifyUpdates = !cfg.NotifyUpdates;
+                    notify.IsChecked = cfg.NotifyUpdates;
+                    MessageBox.Show(this, "Не удалось сохранить настройку уведомлений.", "Nolagi");
+                }
+            };
+            main.Children.Add(notify);
+            main.Children.Add(T("Одно уведомление на версию. Нажмите его, чтобы открыть Nolagi и выбрать «Обновить».", 12.5, "Mut"));
 
             // ждущая память
             bool suits = MemPurge.Suits;
@@ -263,7 +282,7 @@ namespace Pckit
             main.Children.Add(new TextBlock
             {
                 Text = suits
-                    ? "У вас " + gbText + " памяти. Windows держит в памяти кэш файлов и не всегда успевает отдать его игре — отсюда фризы при подгрузке карты. Nolagi очищает этот кэш, только когда свободной памяти меньше 1 ГБ, и не чаще раза в 2 минуты (как ISLC)."
+                    ? "У вас " + gbText + " памяти. Очистка кэша может замедлить повторную загрузку данных. Проверяйте эффект в одной сцене. Срабатывает при свободной памяти менее 1 ГБ, не чаще раза в две минуты."
                     : gb > 17 ? "У вас " + gbText + " памяти — Windows хватает её и так, очистка не нужна и не поможет."
                               : "Нужны права администратора.",
                 FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 2, 0, 0)
@@ -278,7 +297,7 @@ namespace Pckit
             foreach (var g in cfg.Games.ToList())
             {
                 string exe = g;
-                chips.Children.Add(GameChip(Path.GetFileNameWithoutExtension(exe), () => { cfg.Games.Remove(exe); cfg.Save(); ShowGameMode(); }));
+                chips.Children.Add(GameChip(Path.GetFileNameWithoutExtension(exe), () => { cfg.Games.Remove(exe); cfg.Profiles.Remove(exe); if (editingProfile == exe) editingProfile = ""; cfg.Save(); ShowGameMode(); }));
             }
             gsp.Children.Add(chips);
             var add = Btn("Добавить игру…"); add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 10, 0, 0);
@@ -298,8 +317,42 @@ namespace Pckit
             // ---- программы
             var psp = new StackPanel();
             psp.Children.Add(SectionHead("Что делать с программами во время игры",
-                "«Закрыть» — программа закроется и запустится снова после игры. «Ниже приоритет» — останется открытой, но будет уступать процессор игре. «Не трогать» — ничего не меняется.", true));
+                "«Закрыть» — просим программу закрыться и запускаем её после игры. Если она остаётся в трее или ждёт ответа, не завершаем принудительно. «Ниже приоритет» — останется открытой, но будет уступать процессор игре. «Не трогать» — ничего не меняется.", true));
             var list = new StackPanel();
+            var profiles = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "", "Общие правила" } };
+            foreach (var game in GameRules.BuiltInGames) names[game.Key] = game.Value;
+            foreach (string exe in cfg.Games) names[exe] = Path.GetFileNameWithoutExtension(exe);
+            var reset = Btn("Вернуть общие правила", "Link");
+            var selectors = new Dictionary<string, Button>();
+            Action update = () =>
+            {
+                foreach (var pair in selectors) pair.Value.Style = St(editingProfile == pair.Key ? "Primary" : "Btn");
+                reset.Visibility = editingProfile.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            };
+            foreach (var game in names)
+            {
+                string id = game.Key;
+                var selector = Btn(game.Value);
+                selector.Margin = new Thickness(0, 0, 6, 6);
+                selector.Click += async (sender, args) => { editingProfile = id; update(); await FillGmApps(list); };
+                profiles.Children.Add(selector);
+                selectors[id] = selector;
+            }
+            reset.Click += async (sender, args) =>
+            {
+                Dictionary<string, string> old;
+                if (!cfg.Profiles.TryGetValue(editingProfile, out old)) return;
+                if (MessageBox.Show(this, "Сбросить отдельные правила для " + names[editingProfile] + "?", "Nolagi", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                cfg.Profiles.Remove(editingProfile);
+                if (!cfg.Save()) { cfg.Profiles[editingProfile] = old; MessageBox.Show(this, "Не удалось сохранить профиль.", "Nolagi"); }
+                await FillGmApps(list);
+            };
+            update();
+            psp.Children.Add(profiles);
+            psp.Children.Add(T("Игра наследует общие правила, пока вы не зададите свои. Изменения действуют со следующего игрового сеанса.", 12.5, "Mut"));
+            reset.HorizontalAlignment = HorizontalAlignment.Left;
+            psp.Children.Add(reset);
             psp.Children.Add(list);
             var refresh = Btn("Обновить список", "Link"); refresh.HorizontalAlignment = HorizontalAlignment.Left; refresh.Margin = new Thickness(0, 8, 0, 0);
             refresh.Click += async (s, e) => await FillGmApps(list);
@@ -334,13 +387,18 @@ namespace Pckit
 
         class GmApp { public string Exe, Name, Path; public bool Running; }
 
+        int profileRequest;
         async Task FillGmApps(StackPanel list)
         {
             list.Children.Clear();
             list.Children.Add(new TextBlock { Text = "Смотрю, какие программы запущены…", Foreground = Res("Mut"), Margin = new Thickness(0, 4, 0, 4) });
             var known = new HashSet<string>(cfg.GameRules.Keys, StringComparer.OrdinalIgnoreCase);
+            int request = ++profileRequest;
+            Dictionary<string, string> overrides;
+            if (cfg.Profiles.TryGetValue(editingProfile, out overrides)) known.UnionWith(overrides.Keys);
             var games = GmSnapshot().Games;
             List<GmApp> apps = await Task.Run(() => CollectGmApps(known, games));
+            if (request != profileRequest) return;
             list.Children.Clear();
             foreach (var a in apps) list.Children.Add(GmRow(a));
             if (apps.Count == 0) list.Children.Add(new TextBlock { Text = "Подходящих программ не найдено.", Foreground = Res("Mut") });
@@ -403,14 +461,18 @@ namespace Pckit
 
             var seg = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var opts = new[] { Tuple.Create(GameRules.Close, "Закрыть"), Tuple.Create(GameRules.Low, "Ниже приоритет"), Tuple.Create(GameRules.Keep, "Не трогать") };
+            string profile = editingProfile;
+            var inherited = new TextBlock { FontSize = 11.5, Foreground = Res("Mut") };
+            if (profile.Length > 0) name.Children.Add(inherited);
             var cells = new List<Tuple<string, Border, TextBlock>>();
             Action paint = () =>
             {
-                string cur = GameRules.Get(cfg.GameRules, a.Exe);
+                string cur = GmSnapshot().RuleFor(profile, a.Exe);
+                inherited.Text = cfg.Profiles.ContainsKey(profile) && cfg.Profiles[profile].ContainsKey(a.Exe) ? "Своё правило" : "Общее правило";
                 foreach (var c in cells)
                 {
                     bool sel = c.Item1 == cur;
-                    c.Item2.Background = sel ? Res("Acc") : Res("Card");
+                    c.Item2.Background = sel ? Res("Fill") : Res("Card");
                     c.Item2.BorderBrush = sel ? Res("Acc") : Res("Line");
                     c.Item3.Foreground = sel ? Brushes.White : Res("Txt");
                 }
@@ -426,7 +488,18 @@ namespace Pckit
                 };
                 b.MouseLeftButtonUp += (s, e) =>
                 {
-                    cfg.GameRules[a.Exe] = o.Item1; cfg.Save();
+                    var rules = cfg.GameRules;
+                    if (profile.Length > 0 && !cfg.Profiles.TryGetValue(profile, out rules))
+                        cfg.Profiles[profile] = rules = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    string old;
+                    bool existed = rules.TryGetValue(a.Exe, out old);
+                    if (profile.Length > 0 && GameRules.Get(cfg.GameRules, a.Exe) == o.Item1) rules.Remove(a.Exe);
+                    else rules[a.Exe] = o.Item1;
+                    if (!cfg.Save())
+                    {
+                        if (existed) rules[a.Exe] = old; else rules.Remove(a.Exe);
+                        MessageBox.Show(this, "Не удалось сохранить правило.", "Nolagi");
+                    }
                     paint();
                 };
                 cells.Add(Tuple.Create(o.Item1, b, tb));
