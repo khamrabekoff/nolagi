@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://nolagi.dpdns.org/sitemap.xml
+Sitemap: https://nolagiapp.com/sitemap.xml
