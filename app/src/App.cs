@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.0.1";
+        public const string Version = "2.0.2";
 
         public static ResourceDictionary Theme(bool dark)
         {

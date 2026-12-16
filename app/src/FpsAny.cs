@@ -588,6 +588,7 @@ namespace Pckit
         void AddAnyHistory(StackPanel sp)
         {
             var runs = LoadRuns();
+            if (!historyUnavailable && (tracker == null || !tracker.Recording)) sp.Children.Add(OneSettingTrialCard(runs));
             if (runs.Count > 0)
             {
                 sp.Children.Add(AnalysisCard(runs));
