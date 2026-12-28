@@ -129,6 +129,17 @@ namespace Pckit
                     "Посмотреть настройку", () => AdvisorSettings("", matching.Title));
                 return;
             }
+            if (topic == "fps" || topic == "network")
+            {
+                var last = cfg.MatchOn ? MatchStore.Read(MatchStore.FilePath).FirstOrDefault() : null;
+                if (last == null)
+                    add("Разбор матча", cfg.MatchOn ? "Включён. Сыграйте и закройте игру: отчёт покажет, что происходило на ПК и с интернетом во время фризов."
+                        : "Nolagi может последить за игрой и показать, что происходило на ПК и с интернетом во время фризов.", "Открыть", () => navMatch.IsChecked = true);
+                else
+                    add("Последняя игра: " + last.Game + ", " + (last.Freezes == 0 ? "без фризов" : FreezeWord(last.Freezes)),
+                        string.Join("\n", last.Causes.Select(c => "• " + c.Text + (c.Constant ? " (всю игру)" : " (" + c.Count + " из " + last.Freezes + ")")).Concat(new[] { last.NetText }).Where(x => x.Length > 0)),
+                        "Открыть разбор", () => navMatch.IsChecked = true);
+            }
             if (topic == "updates")
                 add("Уведомления при входе в Windows", "В установленной версии включите автозапуск в трее и уведомления. На каждую новую версию приходит одно уведомление. Игровой режим можно оставить выключенным.",
                     "Открыть параметры Nolagi", () => navPrefs.IsChecked = true);
