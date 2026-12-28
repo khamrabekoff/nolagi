@@ -139,7 +139,11 @@ try {
             try {
                 $dl = New-Object System.Threading.Mutex($false, 'Local\NolagiJournal')
                 try { [void]$dl.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
-                try { [void](Remove-PckitDotaFpsCounter) } finally { $dl.ReleaseMutex(); $dl.Dispose() }
+                try {
+                    [void](Remove-PckitDotaFpsCounter)
+                    # 2.2.1: вернуть уведомления из трея, которые выключала прежняя «Быстрее меню и проводник»
+                    if (Test-PckitAdmin) { [void](Repair-PckitBalloonTips) }
+                } finally { $dl.ReleaseMutex(); $dl.Dispose() }
             } catch { }
             $actions = @(Get-PckitActions -Directory $dataDir)
             Out-Msg @{ t = 'step'; key = 'tweaks'; text = 'Текущие настройки Windows' }

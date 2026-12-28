@@ -210,6 +210,29 @@ try {
     Assert-That 'откат: Binary вернулся' ((@($props.Bin) -join ',') -eq '1,2,3') (@($props.Bin) -join ',')
     Assert-That 'откат: String вернулся' ($props.Str -eq 'old')
     Assert-That 'откат: новое значение удалено' ($null -eq $props.Fresh)
+
+    # ---------- 2.2.1: уведомления из трея, которые выключала «Быстрее меню и проводник» ----------
+    Assert-That 'в каталоге больше нет EnableBalloonTips' ([IO.File]::ReadAllText((Join-Path $root 'data\actions.json')) -notmatch 'EnableBalloonTips')
+    function Set-Snappy { param([object[]]$Entries, $Now)
+        $j = New-PckitJournal
+        foreach ($e in $Entries) { [void]$j.registry.Add([pscustomobject]@{ path = $testKey; name = 'EnableBalloonTips'; existed = $e[0]; type = 'DWord'; value = $e[1]; act = 'explorer.snappy' }) }
+        [void]$j.registry.Add([pscustomobject]@{ path = $testKey; name = 'DisallowShaking'; existed = $false; type = $null; value = $null; act = 'explorer.snappy' })
+        [void](Save-PckitJournal -Journal $j)
+        Remove-ItemProperty -LiteralPath $testKey -Name EnableBalloonTips -ErrorAction SilentlyContinue
+        if ($null -ne $Now) { New-ItemProperty -LiteralPath $testKey -Name EnableBalloonTips -Value $Now -PropertyType DWord -Force | Out-Null }
+    }
+    $tips = { (Get-ItemProperty -LiteralPath $testKey).EnableBalloonTips }
+    Set-Snappy @(@($false, $null), @($true, 0)) 0
+    Assert-That 'значения раньше не было: убираем' ((Repair-PckitBalloonTips) -and $null -eq (& $tips))
+    $j = Read-PckitJournal
+    Assert-That 'в журнале осталось только остальное' ($j.registry.Count -eq 1 -and $j.registry[0].name -eq 'DisallowShaking')
+    Assert-That 'второй раз ничего не делает' (-not (Repair-PckitBalloonTips))
+    Set-Snappy @(, @($true, 1)) 0
+    Assert-That 'было включено: включаем' ((Repair-PckitBalloonTips) -and (& $tips) -eq 1)
+    Set-Snappy @(, @($true, 0)) 0
+    Assert-That 'человек выключил сам, ещё до Nolagi: не трогаем' (-not (Repair-PckitBalloonTips) -and (& $tips) -eq 0)
+    Set-Snappy @(, @($false, $null)) 1
+    Assert-That 'человек уже включил обратно: не трогаем' (-not (Repair-PckitBalloonTips) -and (& $tips) -eq 1)
 } catch {
     $script:Fail++
     Write-Host ('FAIL  необработанное исключение: {0}' -f $_.Exception.Message) -ForegroundColor Red

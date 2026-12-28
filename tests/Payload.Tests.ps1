@@ -22,4 +22,7 @@ if ($missing.Count) { throw ('Мосту нужны функции, которы
 foreach ($bad in 'Packer', 'Applier', 'Catalog', 'Planner') { if ($shipped -contains $bad) { throw "$bad не должен попадать в exe" } }
 $risky = @($shipped | Where-Object { [IO.File]::ReadAllText((Join-Path $root "engine\$_.ps1")) -match 'key=clear' })
 if ($risky.Count) { throw 'в exe попал экспорт паролей Wi-Fi' }
+# у каждой версии есть раздел в CHANGELOG.md: его текст программа показывает после обновления
+$version = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'app\src\App.cs')), 'const string Version = "([^"]+)"').Groups[1].Value
+if ([IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md')) -notmatch "(?m)^## $([regex]::Escape($version))( |\r|$)") { throw "В CHANGELOG.md нет раздела $version" }
 Write-Host ("Payload OK: файлов {0}, функций моста {1}" -f $shipped.Count, $seen.Count)

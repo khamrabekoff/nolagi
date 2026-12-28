@@ -259,6 +259,7 @@ namespace Pckit
         public int OverlayCorner = 1;   // 0 слева сверху, 1 справа сверху, 2 слева снизу, 3 справа снизу
         public bool GameModeOn, MatchOn;
         public List<string> Watched = new List<string>();   // настройки, включённые через Nolagi: за ними следит «Сторож»
+        public string LastVersion = "", NewsFrom;             // версия при прошлом запуске; с какой версии ещё не показано «Что нового» (null — всё показано)
         public string LastBuild = "";                       // сборка Windows при прошлом запуске
         public bool MemCleanOn;
         public bool NotifyUpdates = true, AutoUpdate = true, Expert;
@@ -336,6 +337,8 @@ namespace Pckit
                     s.GameModeOn = J.B(d, "gameMode");
                     s.MatchOn = J.B(d, "matchReport");
                     s.LastBuild = J.S(d, "lastBuild");
+                    s.LastVersion = J.S(d, "lastVersion");
+                    s.NewsFrom = J.Get(d, "newsFrom") as string;
                     var watched = J.Get(d, "watched") as object[];
                     if (watched != null) s.Watched = watched.OfType<string>().Distinct().ToList();
                     if (J.Get(d, "memClean") != null) s.MemCleanOn = J.B(d, "memClean");
@@ -365,7 +368,7 @@ namespace Pckit
                 temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
                     { "changes", Changes }, { "dark", Dark }, { "theme", ThemeMode }, { "autoUpdate", AutoUpdate }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
-                    { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
+                    { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "lastVersion", LastVersion }, { "newsFrom", NewsFrom }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
                     { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
                 if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
                 else File.Move(temp, FilePath);
