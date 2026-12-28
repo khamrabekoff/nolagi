@@ -39,6 +39,10 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\e2e.ps1
 
+      - name: Сквозная проверка — автообновление
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\update.ps1
+
       - name: Собранный Nolagi.exe (без статистики)
         uses: actions/upload-artifact@v4
         with:
