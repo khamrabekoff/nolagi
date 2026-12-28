@@ -144,7 +144,7 @@ namespace Pckit
         int gpuTick;
         MonSample gpuLast;
 
-        static string RunsPath { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi", "fps-runs.json"); } }
+        static string RunsPath { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "fps-runs.json"); } }
 
         bool hotkeysOn;
         string hotkeyProblem;   // какие сочетания заняты другой программой

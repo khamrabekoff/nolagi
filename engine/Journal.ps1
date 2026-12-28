@@ -18,7 +18,7 @@ function Get-PckitStateRoot {
             # журнал отката содержит команды, которые потом выполняются от администратора:
             # обычный пользователь не должен мочь его подменить
             if ((Test-PckitAdmin) -and $dir -like (Join-Path $env:ProgramData '*')) {
-                & icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1 | Out-Null
+                Invoke-PckitNative { & icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' } | Out-Null
             }
             $probe = Join-Path $dir '.write-test'
             Set-Content -LiteralPath $probe -Value 'ok' -ErrorAction Stop
@@ -357,16 +357,16 @@ function Invoke-PckitUndoCommand {
     }
     if ($Undo -match '^del /f /q "(.+)"$' -and -not (Test-Path -LiteralPath $matches[1])) { return (& $res 'skip' 'файла уже нет') }
 
-    & cmd /c $Undo 2>&1 | Out-Null
+    Invoke-PckitNative { & cmd /c $Undo } | Out-Null
     $code = $LASTEXITCODE
     if ($code -eq 0) { return (& $res 'ok' '') }
 
     if ($Undo -match '^schtasks /Change /TN "(.+)" /(ENABLE|DISABLE)$') {
-        & schtasks /Query /TN $matches[1] 2>&1 | Out-Null
+        Invoke-PckitNative { & schtasks /Query /TN $matches[1] } | Out-Null
         if ($LASTEXITCODE -ne 0) { return (& $res 'skip' 'задачи больше нет') }
     }
     if ($Undo -match '^sc config "(.+?)" ') {
-        & sc.exe query $matches[1] 2>&1 | Out-Null
+        Invoke-PckitNative { & sc.exe query $matches[1] } | Out-Null
         if ($LASTEXITCODE -eq 1060) { return (& $res 'skip' 'службы больше нет') }
     }
     return (& $res 'fail' ("код $code"))
@@ -437,7 +437,7 @@ function Restore-PckitJournal {
     $note = {
         param($Kind, $Title, $Status, $Msg, $ListName, $Entry)
         if ($Status -eq 'ok') { $script:__ok++ } elseif ($Status -eq 'fail') { $script:__failed++; [void]$keep.$ListName.Add($Entry) }
-        [void]$result.Add([pscustomobject]@{ Kind = $Kind; Title = $Title; Status = $Status; Message = $Msg })
+        [void]$result.Add([pscustomobject]@{ Kind = $Kind; Title = $Title; Status = $Status; Message = $Msg; Act = $(if ($Entry) { [string]$Entry.act } else { '' }) })
     }
     $script:__ok = 0; $script:__failed = 0
     # переданное более поздней настройке — тоже «вернули»: значение уже не наше
@@ -501,7 +501,7 @@ function Restore-PckitJournal {
         if ($Run) {
             try {
                 if (Test-Path -LiteralPath $e.backup) {
-                    & reg import $e.backup 2>&1 | Out-Null
+                    Invoke-PckitNative { & reg import $e.backup } | Out-Null
                     if ($LASTEXITCODE -eq 0) { $status = 'ok' } else { $status = 'fail'; $msg = "reg код $LASTEXITCODE" }
                 } else {
                     $status = 'fail'; $msg = 'резервная копия ветки реестра не найдена'
@@ -546,7 +546,8 @@ function Restore-PckitJournal {
                 }
                 $status = 'ok'
             } catch {
-                $status = 'fail'; $msg = $_.Exception.Message
+                $status = 'fail'
+                $msg = if (Get-Command Format-PckitRegError -ErrorAction SilentlyContinue) { Format-PckitRegError -Err $_ -Path ([string]$e.path) } else { $_.Exception.Message }
             }
         }
         & $note 'параметр' ('{0} :: {1}' -f $e.path, $e.name) $status $msg 'registry' $e

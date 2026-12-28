@@ -92,8 +92,8 @@ namespace Pckit
         {
             get
             {
-                if (!Elevated) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi"); // dev build only
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nolagi");
+                if (!Elevated) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName); // dev build only
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), App.DataName);
                 Directory.CreateDirectory(dir);
                 Lock(dir);
                 return dir;
@@ -285,7 +285,7 @@ namespace Pckit
 
         static string FilePath
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi", "client.json"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "client.json"); }
         }
 
         public static Settings Load()

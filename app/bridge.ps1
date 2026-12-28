@@ -8,7 +8,8 @@
 param(
     [Parameter(Mandatory)][string]$Cmd,
     [string]$IdsFile = '',
-    [string]$Root = ''
+    [string]$Root = '',
+    [switch]$NoRestorePoint   # пользователь сам согласился применить без точки восстановления Windows
 )
 
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path) }
@@ -87,6 +88,12 @@ try {
                 if ($Cmd -ne 'undo' -and -not $undoable[[string]$a.id]) { continue }
                 $st = [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Detail = 'только откат после смены версии Windows' }) }
             }
+            $manual = $null
+            if ($st.Status -in 'notApplied', 'partial') { $manual = Get-PckitActionManual -Action $a }
+            if ($manual) {
+                $st = if ($manual.Done) { [pscustomobject]@{ Status = 'applied'; Checks = @() } }
+                else { [pscustomobject]@{ Status = 'manual'; Checks = @([pscustomobject]@{ Detail = $manual.Text }) } }
+            }
             $adv = $null
             try { $adv = Get-PckitSmartAdvice -Action $a -Hw $hw } catch { }
             [void]$rows.Add([pscustomobject]@{
@@ -101,9 +108,11 @@ try {
                     note        = [string]$a.note
                     expert      = [bool]$a.expert
                     status      = [string]$st.Status
-                    notFit      = $(if ($st.Status -eq 'notfit') { [string](@($st.Checks)[0].Detail) } else { '' })
+                    needsSteamClosed = [bool](@($a.steps | Where-Object { [string]$_.type -eq 'cs2launch' }).Count)
+                    manualUri   = $(if ($st.Status -eq 'manual') { $manual.Uri } else { '' })
+                    notFit      = $(if ($st.Status -in 'notfit', 'manual') { [string](@($st.Checks)[0].Detail) } else { '' })
                     checkDetail = ((@($st.Checks) | Where-Object { -not $_.Ok -and $_.Available -and $_.Detail } | Select-Object -First 3 -ExpandProperty Detail) -join '; ')
-                    recommended = [bool]($st.Status -ne 'notfit' -and $adv -and $adv.Recommended)
+                    recommended = [bool]($st.Status -notin 'notfit', 'manual' -and $adv -and $adv.Recommended)
                     reason      = $(if ($adv) { [string]$adv.Reason } else { '' })
                     undoable    = [bool]$undoable[[string]$a.id]
                 })
@@ -151,10 +160,14 @@ try {
             if (-not $sel.Count) { throw 'Нет выбранных настроек для применения.' }
             $n = $sel.Count + 1
             Out-Msg @{ t = 'progress'; i = 0; n = $n; text = 'Точка восстановления Windows' }
-            try { $rp = New-PckitRestorePoint -Run }
-            catch { throw ('Настройки не применены. Ошибка создания точки восстановления Windows: {0}' -f $_.Exception.Message) }
-            if ($rp.Status -notin 'created', 'exists') {
-                throw ('Настройки не применены. Windows не подтвердила точку восстановления. {0}' -f $rp.Message)
+            if ($NoRestorePoint) { $rp = [pscustomobject]@{ Status = 'skipped'; Message = 'Применено без точки восстановления Windows. Прежние значения записаны в журнал Nolagi' } }
+            else {
+                try { $rp = New-PckitRestorePoint -Run } catch { $rp = [pscustomobject]@{ Status = 'failed'; Message = $_.Exception.Message } }
+                if ($rp.Status -notin 'created', 'exists') {
+                    # ничего ещё не меняли: окно объяснит причину и спросит, продолжать ли с одним журналом Nolagi
+                    Out-Msg @{ t = 'error'; code = 'restorepoint'; msg = [string]$rp.Message }
+                    exit 1
+                }
             }
             $i = 0
             foreach ($a in $sel) {
@@ -200,11 +213,14 @@ try {
         'undoall' {
             Out-Msg @{ t = 'progress'; i = 0; n = 1; text = 'Возвращаю все изменения Nolagi' }
             $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run
-            foreach ($it in @($r.Items)) { Out-Msg @{ t = 'item'; id = [string]$it.Title; ok = ($it.Status -ne 'fail'); msg = [string]$it.Message } }
+            # в списке ошибок — название настройки, а не путь в реестре
+            $names = @{}
+            foreach ($a in @(Get-PckitActions -Directory $dataDir)) { $names[[string]$a.id] = [string]$a.title }
+            foreach ($it in @($r.Items)) { Out-Msg @{ t = 'item'; id = $(if ($it.Act -and $names[$it.Act]) { $names[$it.Act] } else { [string]$it.Title }); ok = ($it.Status -ne 'fail'); msg = [string]$it.Message } }
             Out-Msg @{ t = 'result'; ok = $r.Ok; failed = $r.Failed; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'clean-list' {
-            $targets = @(Get-PckitCleanTargets | Where-Object { $_.Kind -notin 'info', 'dism', 'drivers' })
+            $targets = @(Get-PckitCleanTargets | Where-Object { $_.Kind -notin 'info', 'dism' })
             $rows = New-Object System.Collections.ArrayList
             $i = 0
             foreach ($t in $targets) {
@@ -256,7 +272,7 @@ try {
         }
         'health' {
             $rep = Get-PckitHealthReport
-            $rows = @($rep.Findings | ForEach-Object { [pscustomobject]@{ severity = [string]$_.Severity; title = [string]$_.Title; detail = [string]$_.Detail; hint = [string]$_.Hint; link = [string]$_.Link } })
+            $rows = @($rep.Findings | ForEach-Object { [pscustomobject]@{ severity = [string]$_.Severity; title = [string]$_.Title; detail = [string]$_.Detail; hint = [string]$_.Hint; link = [string]$_.Link; fix = [string]$_.FixAction } })
             Out-Msg @{ t = 'result'; items = $rows }
         }
         'repair-system' {

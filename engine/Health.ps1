@@ -84,8 +84,8 @@ function Get-PckitResizableBar {
     $smi = Join-Path $env:windir 'System32\nvidia-smi.exe'
     if (-not (Test-Path -LiteralPath $smi)) { return $null }
     try {
-        $name = (& $smi --query-gpu=name --format=csv,noheader 2>$null | Select-Object -First 1)
-        $text = (& $smi -q -d MEMORY 2>$null) -join "`n"
+        $name = (Invoke-PckitNative { & $smi --query-gpu=name --format=csv,noheader } | Select-Object -First 1)
+        $text = (Invoke-PckitNative { & $smi -q -d MEMORY }) -join "`n"
     } catch { return $null }
     if ($LASTEXITCODE -ne 0 -or -not $text) { return $null }
     $m = [regex]::Match($text, 'BAR1 Memory Usage\s+Total\s*:\s*(\d+)\s*MiB')
@@ -249,12 +249,12 @@ function Get-PckitHealthReport {
 
     # ---- Диск
     if ($machine.DiskFreePercent -lt 10) {
-        [void]$findings.Add((New-PckitFinding -Severity 'bad' -Title ('Мало места на {0}: {1}% свободно' -f $env:SystemDrive, $machine.DiskFreePercent) `
+        [void]$findings.Add((New-PckitFinding -Severity 'bad' -Title ('Мало места на диске {0} свободно {1}%' -f $env:SystemDrive, $machine.DiskFreePercent) `
                     -Detail 'При заполнении ниже 10% Windows и игры начинают тормозить: файл подкачки и кэш некуда писать.' `
                     -Hint 'Освободите место: временные файлы, кэш обновлений, старые игры.' -Link 'pckit:clean'))
     }
     elseif ($machine.DiskFreePercent -lt 20) {
-        [void]$findings.Add((New-PckitFinding -Severity 'warn' -Title ('Место на {0}: {1}% свободно' -f $env:SystemDrive, $machine.DiskFreePercent) `
+        [void]$findings.Add((New-PckitFinding -Severity 'warn' -Title ('На диске {0} свободно {1}%' -f $env:SystemDrive, $machine.DiskFreePercent) `
                     -Detail 'Для CS2 и Windows рекомендуют держать не меньше 15–20% свободного места.' `
                     -Hint 'Можно почистить кэши и временные файлы.' -Link 'pckit:clean'))
     }
@@ -271,7 +271,7 @@ function Get-PckitHealthReport {
     $balanced = '381b4222-f694-41f0-9685-ff5bb260df2e'
     $activePlan = $null
     try {
-        $out = & powercfg /getactivescheme 2>$null
+        $out = Invoke-PckitNative { & powercfg /getactivescheme }
         if ($out -match '([0-9a-fA-F-]{36})') { $activePlan = $matches[1] }
     } catch { }
     if ($activePlan -eq $balanced) {
@@ -280,7 +280,7 @@ function Get-PckitHealthReport {
                     -FixAction 'power.plan' -Hint 'Включите «Максимальная производительность».'))
     }
     elseif ($activePlan) {
-        [void]$findings.Add((New-PckitFinding -Severity 'ok' -Title 'Схема питания настроена' -Detail ('активная: {0}' -f $activePlan)))
+        [void]$findings.Add((New-PckitFinding -Severity 'ok' -Title 'Схема питания не экономит частоты' -Detail 'Включена не «Сбалансированная», а схема для производительности или ваша собственная.'))
     }
 
     # ---- Game DVR / ускорение мыши / MMCSS / Power Throttling (через действия)
@@ -442,8 +442,8 @@ function Get-PckitHealthReport {
     $journalCount = Get-PckitJournalCount -Journal $journal
     if ($journalCount -gt 0) {
         [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('В журнале {0} изменений — их можно отменить' -f $journalCount) `
-                    -Detail ('журнал от {0}' -f $journal.created) `
-                    -Hint 'Вкладка «Откат»: можно вернуть всё или по одной настройке.'))
+                    -Detail $(try { 'Первое изменение: {0:dd.MM.yyyy}.' -f [datetime]$journal.created } catch { '' }) `
+                    -Hint 'Вкладка «Откат»: можно вернуть всё или по одной настройке.' -Link 'pckit:undo'))
     }
 
     $bad = @($findings | Where-Object { $_.Severity -eq 'bad' }).Count

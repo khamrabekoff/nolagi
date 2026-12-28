@@ -21,6 +21,10 @@ namespace Pckit
     {
         public const string Version = "2.0.2";
 
+        /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
+        public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
+        public static readonly string DataName = Dev ? "Nolagi-dev" : "Nolagi";
+
         public static ResourceDictionary Theme(bool dark)
         {
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
@@ -57,8 +61,7 @@ namespace Pckit
 
             // одна копия: вторая (ярлык, пока Nolagi в трее) просто показывает окно первой
             bool tray = args.Contains("/tray"), first;
-            bool dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
-            string mutexName = "Local\\Nolagi.App" + (dev ? ".dev" : "");
+            string mutexName = "Local\\Nolagi.App" + (Dev ? ".dev" : "");
             var single = new System.Threading.Mutex(true, mutexName, out first);
             if (!first && !tray && Install.IsNewerDownload)
             {

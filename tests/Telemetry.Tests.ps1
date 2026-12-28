@@ -199,7 +199,8 @@ try {
     }
     Write-Output 'Advisor + series UI OK'
     # Exercise the compiled client -> PowerShell -> JSON path with a disposable undo journal.
-    [Pckit.Payload]::Root = $build
+    # именно то, что зашито в exe, а не весь репозиторий
+    [Pckit.Payload]::Root = "$build\app\obj\payload"
     $priorData = $env:ProgramData
     try {
         $env:ProgramData = Join-Path $root 'ProgramData'

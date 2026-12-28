@@ -15,6 +15,18 @@ function Write-PckitLog {
     Write-Host ('{0} {1}' -f $prefix, $Message) -ForegroundColor $color
 }
 
+# Запуск программ Windows (powercfg, schtasks, sc, reg…). Мост работает с ErrorActionPreference = 'Stop', и в PowerShell 5.1
+# любая строка такой программы в stderr превращается в исключение ещё до проверки кода возврата: запасные ветки
+# («схемы нет — включаем другую», «задачи больше нет — пропускаем») не выполнялись. Здесь решает только $LASTEXITCODE.
+function Invoke-PckitNative {
+    param([scriptblock]$__native, [switch]$WithErrors)
+    $ErrorActionPreference = 'Continue'
+    & $__native 2>&1 | ForEach-Object {
+        if ($_ -isnot [System.Management.Automation.ErrorRecord]) { $_ }
+        elseif ($WithErrors) { [string]$_.Exception.Message }
+    }
+}
+
 function Get-PckitNormalizedName {
     param([string]$Text)
     if (-not $Text) { return '' }

@@ -26,7 +26,8 @@ function Assert-That {
 function New-Hw {
     param([hashtable]$Over = @{})
     $h = [ordered]@{ GpuVendor = 'nvidia'; GpuName = 'NVIDIA GeForce RTX 3070'; Laptop = $false; HybridGpu = $false; SystemSsd = $true
-        Cs2Path = 'C:\Games\cs2'; Cs2Exe = 'C:\Games\cs2\game\bin\win64\cs2.exe'; Hags = $true; RamGb = 32; CpuCores = 6 }
+        Cs2Path = 'C:\Games\cs2'; Cs2Exe = 'C:\Games\cs2\game\bin\win64\cs2.exe'; Hags = $true; RamGb = 32; CpuCores = 6
+        PowerPlan = '381b4222-f694-41f0-9685-ff5bb260df2e' }
     foreach ($k in $Over.Keys) { $h[$k] = $Over[$k] }
     return [pscustomobject]$h
 }
@@ -84,6 +85,16 @@ try {
         $unsuitable = @($automatic | Where-Object { -not $_.Applicable -or $_.Action.risk -ne 'low' -or $_.Action.expert -or $_.Action.danger })
         Assert-That ('массовый выбор применим: {0}, laptop={1}, RAM={2}' -f $hw.GpuName, $hw.Laptop, $hw.RamGb) ($unsuitable.Count -eq 0)
     }
+
+    # новичок на обычном игровом ПК должен увидеть, с чего начать (в 2.0 список был пустым)
+    $ids = { param($hw) @(Get-PckitSmartPlan -Actions $actions -Hw $hw | Where-Object Recommended | ForEach-Object { [string]$_.Action.id }) }
+    $onDesk = & $ids $desk
+    Assert-That 'обычный ПК: базовые рекомендации есть' ($onDesk.Count -ge 6 -and $onDesk.Count -le 12) ($onDesk -join ', ')
+    Assert-That 'обычный ПК: экономная схема питания — рекомендуем сменить' ($onDesk -contains 'power.plan')
+    Assert-That 'своя схема питания: не трогаем' ((& $ids (New-Hw @{ PowerPlan = '1c60dee7-2117-4d58-b9de-0a0a398b3b0e' })) -notcontains 'power.plan')
+    $onLap = & $ids $lap
+    Assert-That 'ноутбук: питание и USB не трогаем' ($onLap -notcontains 'power.plan' -and $onLap -notcontains 'usb.suspend.off' -and $onLap.Count -ge 5) ($onLap -join ', ')
+    Assert-That 'у каждой рекомендации есть объяснение' (@(Get-PckitSmartPlan -Actions $actions -Hw $desk | Where-Object { $_.Recommended -and $_.Reason.Length -lt 15 }).Count -eq 0)
 
     # requires через движок: notfit в проверке и пропуск при применении
     $script:PckitHardwareCache = $amd

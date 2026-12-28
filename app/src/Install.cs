@@ -34,7 +34,7 @@ namespace Pckit
             try
             {
                 if (!SafeDir.Elevated) return false;                                                     // dev build (asInvoker)
-                if (Path.GetFileName(Self).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                if (App.Dev) return false;
                 if (args.Contains("/portable")) return false;
                 if (IsInstalledCopy) { Register(false); return false; }
 
@@ -74,7 +74,7 @@ namespace Pckit
                 try
                 {
                     if (!SafeDir.Elevated || IsInstalledCopy || !File.Exists(Exe)) return false;
-                    if (Path.GetFileName(Self).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                    if (App.Dev) return false;
                     return new Version(App.Version) > new Version(FileVersionInfo.GetVersionInfo(Exe).FileVersion);
                 }
                 catch { return false; }
@@ -150,7 +150,7 @@ namespace Pckit
             // scripts unpacked from the exe; the undo journal lives in %ProgramData%\pckit and is kept
             try
             {
-                string scripts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nolagi");
+                string scripts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), App.DataName);
                 if (Directory.Exists(scripts)) Directory.Delete(scripts, true);
             }
             catch { }

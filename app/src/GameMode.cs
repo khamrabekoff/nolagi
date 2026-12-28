@@ -17,7 +17,7 @@ namespace Pckit
 {
     public partial class MainWindow
     {
-        static readonly string DevSuffix = Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0 ? ".dev" : "";
+        static readonly string DevSuffix = App.Dev ? ".dev" : "";
         public static readonly string ShowEventName = "Local\\Nolagi.Show" + DevSuffix;   // вторая копия просит показать окно
         public static readonly string ExitEventName = "Local\\Nolagi.Exit" + DevSuffix;   // скачанная новая версия просит выйти
 
