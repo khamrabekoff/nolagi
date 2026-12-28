@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# тест приоритета для любой игры: запись — в HKCU:\Software\pckit-test\IFEO вместо настоящего раздела
+# тест приоритета для любой игры: запись — в HKCU:\Software\pckit-test-GamePriority\IFEO вместо настоящего раздела
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $script:PckitEngineDir = Join-Path $root 'engine'
@@ -8,8 +8,8 @@ $script:PckitEngineDir = Join-Path $root 'engine'
 . (Join-Path $root 'engine\GamePriority.ps1')
 $script:PckitStateRoot = Join-Path $env:TEMP 'pckit-prio-test-state'
 New-Item -ItemType Directory -Force -Path $script:PckitStateRoot | Out-Null
-$script:PckitIfeoRoot = 'HKCU:\Software\pckit-test\IFEO'
-Remove-Item -LiteralPath 'HKCU:\Software\pckit-test' -Recurse -Force -ErrorAction SilentlyContinue
+$script:PckitIfeoRoot = 'HKCU:\Software\pckit-test-GamePriority\IFEO'
+Remove-Item -LiteralPath 'HKCU:\Software\pckit-test-GamePriority' -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -Path $script:PckitIfeoRoot -Force | Out-Null
 
 $pass = 0; $fail = 0
@@ -53,7 +53,7 @@ Check 'список игр читается' ($null -ne $games)
 Check 'у игр есть имя и exe' (@($games | Where-Object { -not $_.Name -or $_.Exe -notmatch '\.exe$' }).Count -eq 0)
 foreach ($g in $games) { Write-Host ('      {0,-40} {1}' -f $g.Name, $g.Exe) -ForegroundColor DarkGray }
 
-Remove-Item -LiteralPath 'HKCU:\Software\pckit-test' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'HKCU:\Software\pckit-test-GamePriority' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $script:PckitStateRoot -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ('Итого: PASS {0}, FAIL {1}' -f $pass, $fail)
 if ($fail) { exit 1 }

@@ -25,10 +25,12 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 # server key lives outside the repo (never committed)
 $keyFile = Join-Path $obj 'appkey.txt'
-$secrets = Join-Path (Split-Path -Parent $repo) 'server\SECRETS.txt'
+# рядом с репозиторием или уровнем выше; тестовая сборка всегда без ключа: ничего не отправляет и не считается посещением
+$up = Split-Path -Parent $repo
+$secrets = @((Join-Path $up 'server\SECRETS.txt'), (Join-Path (Split-Path -Parent $up) 'server\SECRETS.txt')) | Where-Object { Test-Path $_ } | Select-Object -First 1
 $key = ''
-if (Test-Path $secrets) { $key = ((Get-Content $secrets -Encoding UTF8 | Where-Object { $_ -match 'X-Pckit-Key' }) -replace '^.*:\s*', '').Trim() }
-if (-not $key) { Write-Warning 'server key not found: statistics will be off in this build' }
+if ($secrets -and -not $Dev) { $key = ((Get-Content $secrets -Encoding UTF8 | Where-Object { $_ -match 'X-Pckit-Key' }) -replace '^.*:\s*', '').Trim() }
+if (-not $key -and -not $Dev) { Write-Warning 'server key not found: statistics will be off in this build' }
 [IO.File]::WriteAllText($keyFile, $key)
 
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

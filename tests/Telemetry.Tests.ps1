@@ -163,7 +163,7 @@ try {
     Invoke-PreviewMethod CloseOverlay
     $items=$window.GetType().GetField('items',$flags).GetValue($window)
     if(!$items[1].Check.IsEnabled -or !$items[1].Undoable){throw 'Undo not accessible'}
-    foreach($key in @('★ Рекомендации','Частично','Можно откатить')){
+    foreach($key in @('Рекомендации','Частично','Можно откатить')){
       $window.GetType().GetField('curSection',$flags).SetValue($window,$key)
       Invoke-PreviewMethod ApplyFilter
       if(@($items | Where-Object {$_.Row.Visibility -eq 'Visible'}).Count -ne 1){throw "Filter: $key"}

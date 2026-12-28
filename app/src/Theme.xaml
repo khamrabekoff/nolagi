@@ -14,12 +14,86 @@
   <SolidColorBrush x:Key="OkSoft" Color="#DFF6DD"/>
   <SolidColorBrush x:Key="Bad" Color="#C42B1C"/>
   <SolidColorBrush x:Key="BadSoft" Color="#FDE7E9"/>
+  <SolidColorBrush x:Key="Thumb" Color="#B8B8B8"/>
   <SolidColorBrush x:Key="Warn" Color="#9D5D00"/>
   <SolidColorBrush x:Key="WarnSoft" Color="#FFF4CE"/>
 
 
+  <!-- тонкая полоса прокрутки в цветах темы -->
+  <Style x:Key="ScrollPage" TargetType="RepeatButton">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="ScrollThumb" TargetType="Thumb">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="Transparent" Padding="3">
+            <Border x:Name="t" CornerRadius="3" Background="{StaticResource Thumb}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Background" Value="{StaticResource Mut}"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="t" Property="Background" Value="{StaticResource Mut}"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="13"/>
+    <Setter Property="MinWidth" Value="13"/>
+    <Setter Property="Template">
+      <Setter.Value>
+            <ControlTemplate TargetType="ScrollBar">
+              <Grid Background="Transparent">
+                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                  <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+                  <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+                  <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinHeight="36"/></Track.Thumb>
+                </Track>
+              </Grid>
+            </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="Orientation" Value="Horizontal">
+        <Setter Property="Width" Value="Auto"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Height" Value="13"/>
+        <Setter Property="Template">
+          <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                  <Grid Background="Transparent">
+                    <Track x:Name="PART_Track">
+                      <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand"/></Track.DecreaseRepeatButton>
+                      <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand"/></Track.IncreaseRepeatButton>
+                      <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinWidth="36"/></Track.Thumb>
+                    </Track>
+                  </Grid>
+                </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- рамка фокуса: видно, где вы, когда работаете с клавиатуры -->
+  <Style x:Key="Focus">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Rectangle Margin="-3" RadiusX="7" RadiusY="7" StrokeThickness="2" Stroke="{StaticResource Txt}" SnapsToDevicePixels="True"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- left navigation item -->
   <Style x:Key="Nav" TargetType="RadioButton">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="Foreground" Value="{StaticResource Txt}"/>
@@ -49,6 +123,7 @@
   </Style>
 
   <Style x:Key="Btn" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="FontSize" Value="14"/>
     <Setter Property="Padding" Value="16,7"/>
@@ -90,6 +165,8 @@
   </Style>
 
   <Style x:Key="Link" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="HorizontalContentAlignment" Value="Left"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Foreground" Value="{StaticResource Acc}"/>
     <Setter Property="FontSize" Value="13"/>
@@ -112,6 +189,7 @@
 
   <!-- Windows 11 style checkbox -->
   <Style x:Key="Chk" TargetType="CheckBox">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Foreground" Value="{StaticResource Txt}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
@@ -120,27 +198,27 @@
         <ControlTemplate TargetType="CheckBox">
           <StackPanel Orientation="Horizontal" Background="Transparent">
             <Border x:Name="box" Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                    BorderBrush="#8A8A8A" Background="{StaticResource Card}">
+                    BorderBrush="#8A8A8A" Background="{StaticResource Card}" VerticalAlignment="Top">
               <Grid>
                 <Path x:Name="tick" Data="M 4,10 L 8,14 L 16,5" Stroke="White" StrokeThickness="2"
                       Visibility="Collapsed" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <Rectangle x:Name="dash" Width="10" Height="2" Fill="White" Visibility="Collapsed"/>
               </Grid>
             </Border>
-            <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center"/>
+            <ContentPresenter Margin="8,1,0,0" VerticalAlignment="Center"/>
           </StackPanel>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="box" Property="BorderBrush" Value="#444"/>
+              <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Txt}"/>
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="box" Property="Background" Value="{StaticResource Acc}"/>
-              <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Acc}"/>
+              <Setter TargetName="box" Property="Background" Value="{StaticResource Fill}"/>
+              <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Fill}"/>
               <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsChecked" Value="{x:Null}">
-              <Setter TargetName="box" Property="Background" Value="{StaticResource Acc}"/>
-              <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Acc}"/>
+              <Setter TargetName="box" Property="Background" Value="{StaticResource Fill}"/>
+              <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Fill}"/>
               <Setter TargetName="dash" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">

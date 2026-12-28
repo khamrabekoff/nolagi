@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 # pckit | тесты умного подбора, CS2 (autoexec / параметры запуска), отката партии и NVIDIA-журнала.
 # Запуск: powershell -NoProfile -File tests\Smart.Tests.ps1
-# Пишет только во временную папку и HKCU:\Software\pckit-test (удаляются в конце). Драйвер NVIDIA и Steam не трогает.
+# Пишет только во временную папку и HKCU:\Software\pckit-test-Smart (удаляются в конце). Драйвер NVIDIA и Steam не трогает.
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,7 +32,7 @@ function New-Hw {
     return [pscustomobject]$h
 }
 
-$testKey = 'HKCU:\Software\pckit-test'
+$testKey = 'HKCU:\Software\pckit-test-Smart'
 try {
     $actions = @(Get-PckitActions -Directory (Join-Path $root 'data'))
     $byId = @{}; foreach ($a in $actions) { $byId[[string]$a.id] = $a }

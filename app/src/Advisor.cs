@@ -131,7 +131,7 @@ namespace Pckit
             }
             if (topic == "updates")
                 add("Уведомления при входе в Windows", "В установленной версии включите автозапуск в трее и уведомления. На каждую новую версию приходит одно уведомление. Игровой режим можно оставить выключенным.",
-                    "Автозапуск и уведомления", () => navGame.IsChecked = true);
+                    "Открыть параметры Nolagi", () => navPrefs.IsChecked = true);
             else if (topic == "network")
                 add("Проверить задержку сети", (J.B(hw, "wifi") && !J.B(hw, "wired") ? "Сейчас используется Wi-Fi. Если возможно, повторите игру по кабелю. " : "")
                     + "Сравните пинг и потери пакетов на одном сервере. Замер DNS показывает время поиска адреса и не предсказывает пинг в матче.", "Проверка сети", () => navCheck.IsChecked = true);
@@ -207,11 +207,9 @@ namespace Pckit
                 if (!scan.IsEnabled) return;
                 scan.IsEnabled = false;
                 status.Text = "Проверяю ПК…";
-                if (healthScan == null) healthScan = Bridge.Run("health", null, null);
-                var task = healthScan;
                 try
                 {
-                    var rows = J.A(await task, "items");
+                    var rows = await Health(false);
                     var findings = rows.Where(r => J.S(r, "severity") == "bad" || J.S(r, "severity") == "warn")
                         .OrderByDescending(r => J.S(r, "severity") == "bad").ToList();
                     status.Text = rows.Count == 0 ? "Нет результатов проверки." : findings.Count == 0 ? "Проверка не нашла предупреждений."
@@ -219,15 +217,10 @@ namespace Pckit
                     scan.Visibility = Visibility.Collapsed;
                     var open = Btn("Подробная проверка", "Link");
                     open.HorizontalAlignment = HorizontalAlignment.Left;
-                    open.Click += (s, e) =>
-                    {
-                        if (healthScan == null) healthScan = task;
-                        navCheck.IsChecked = true;
-                    };
+                    open.Click += (s, e) => navCheck.IsChecked = true;
                     body.Children.Add(open);
                 }
                 catch { status.Text = "Не удалось завершить проверку."; scan.IsEnabled = true; }
-                finally { if (healthScan == task) healthScan = null; }
             };
             if (start) scan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }

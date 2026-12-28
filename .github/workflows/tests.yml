@@ -34,6 +34,11 @@ jobs:
           }
           if ($failed.Count) { Write-Host ("Упали: " + ($failed -join ', ')); exit 1 }
 
+      - name: Сквозная проверка — применить, откатить, установить, удалить
+        # раннер одноразовый: здесь можно менять настройки Windows по-настоящему
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\e2e.ps1
+
       - name: Собранный Nolagi.exe (без статистики)
         uses: actions/upload-artifact@v4
         with:

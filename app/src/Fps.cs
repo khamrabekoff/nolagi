@@ -93,7 +93,7 @@ namespace Pckit
             {
                 var t = T(cd == null
                     ? "Сначала запустите CS2 хотя бы раз через Steam — тогда Nolagi сможет включить запись консоли."
-                    : "Чтобы Nolagi сам забирал результат, включите запись консоли CS2 (параметр запуска -condebug, на FPS не влияет). Перед этим закройте Steam: значок у часов → Выход.", 13.5, "Mut");
+                    : "Чтобы Nolagi сам забирал результат, включите запись консоли CS2 (параметр запуска -condebug, на FPS не влияет). Если Steam открыт, Nolagi предложит закрыть его и потом запустит снова.", 13.5, "Mut");
                 t.Margin = new Thickness(0, 6, 0, 12);
                 c.Children.Add(t);
                 if (cd != null)
@@ -103,13 +103,16 @@ namespace Pckit
                     on.Click += async (s, e) =>
                     {
                         on.IsEnabled = false;
-                        try
+                        await WithSteamClosed(true, async () =>
                         {
-                            var r = await Bridge.Run("bench-enable", null, null);
-                            fpsStatus["bench"] = J.O(r, "bench");
-                            if (J.S(r, "warn").Length > 0) fpsError = J.S(r, "warn");
-                        }
-                        catch (Exception ex) { fpsError = "Не получилось: " + ex.Message; }
+                            try
+                            {
+                                var r = await Bridge.Run("bench-enable", null, null);
+                                fpsStatus["bench"] = J.O(r, "bench");
+                                if (J.S(r, "warn").Length > 0) fpsError = J.S(r, "warn");
+                            }
+                            catch (Exception ex) { fpsError = "Не получилось: " + ex.Message; }
+                        }, null);
                         if (FpsPageOpen) RenderFpsIdle();
                     };
                     c.Children.Add(on);
@@ -139,7 +142,7 @@ namespace Pckit
                 };
                 shop.Click += (s, e) =>
                 {
-                    try { System.Diagnostics.Process.Start("https://steamcommunity.com/workshop/browse/?appid=730&searchtext=CS2+FPS+Benchmark"); } catch { }
+                    Links.Open("https://steamcommunity.com/workshop/browse/?appid=730&searchtext=CS2+FPS+Benchmark");
                 };
                 row.Children.Add(take); row.Children.Add(shop);
                 c.Children.Add(row);

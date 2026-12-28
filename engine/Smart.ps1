@@ -262,7 +262,7 @@ function Get-PckitSmartFindings {
     if ($Hw.RamType -and $Hw.RamMhz -and $jedec.ContainsKey($Hw.RamType) -and $Hw.RamMhz -le $jedec[$Hw.RamType]) {
         [void]$f.Add((New-PckitFinding -Severity 'warn' -Title ('Память работает на {0} МГц — похоже, XMP/EXPO выключен' -f $Hw.RamMhz) `
                     -Detail ('Для {0} это базовая частота (норма без XMP). Большинство игровых планок умеют больше; в CS2 частота памяти напрямую влияет на 1% low.' -f $Hw.RamType) `
-                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). Где искать на вашей плате — ниже, в разделе «BIOS».' -Link 'pckit:bios'))
+                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). Где это искать на вашей плате, подскажет вкладка «Проверка», раздел «BIOS».' -Link 'pckit:bios'))
     }
     if ($Hw.RamGb -and $Hw.RamGb -lt 16) {
         [void]$f.Add((New-PckitFinding -Severity 'info' -Title ('Памяти {0} ГБ' -f $Hw.RamGb) `

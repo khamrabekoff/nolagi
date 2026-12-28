@@ -187,6 +187,7 @@ namespace Pckit
             Activate();
             Topmost = true; Topmost = false;   // поверх остальных окон, но не навсегда
             if (!cfg.GameModeOn) RemoveTray();
+            if (shell != null) { AskConsentOnce(); StartHomeCheck(); }
         }
 
         /// Крестик при включённом игровом режиме: прячемся в трей, иначе игровой режим перестанет работать.
@@ -231,45 +232,11 @@ namespace Pckit
                 FontSize = 13, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 8, 0, 0)
             });
 
-            // автозапуск
-            var auto = new CheckBox { Style = St("Chk"), Margin = new Thickness(0, 14, 0, 0), IsEnabled = false, IsChecked = autoCache };
-            if (Autostart.Available)
-            {
-                // schtasks.exe — отдельный процесс: спрашиваем в фоне, чтобы вкладка не подвисала
-                Task.Run(() => { try { return Autostart.On; } catch { return false; } })
-                    .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { autoCache = t.Result; auto.IsChecked = t.Result; auto.IsEnabled = true; })));
-            }
-            auto.Content = new TextBlock { Text = "Запускать Nolagi вместе с Windows (сразу в трей)", Margin = new Thickness(8, 0, 0, 0) };
-            var autoNote = new TextBlock { FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 2, 0, 0) };
-            autoNote.Text = Autostart.Available
-                ? "Для уведомлений при входе в Windows включите автозапуск. Игровой режим включается отдельно."
-                : "Доступно в установленной версии Nolagi (из папки Program Files).";
-            auto.Click += async (s, e) =>
-            {
-                bool want = auto.IsChecked == true;
-                auto.IsEnabled = false;
-                bool ok = await Task.Run(() => { try { return Autostart.Set(want); } catch { return false; } });
-                bool now = await Task.Run(() => { try { return Autostart.On; } catch { return false; } });
-                auto.IsChecked = now; auto.IsEnabled = true; autoCache = now;
-                if (!ok) { autoNote.Text = "Не получилось изменить автозапуск. Попробуйте ещё раз."; autoNote.Foreground = Res("Bad"); }
-                else autoNote.Text = now ? "При входе в Windows проверим обновления. Игровой режим включается отдельно." : "Проверка обновлений при открытии Nolagi.";
-            };
-            main.Children.Add(auto);
-            main.Children.Add(autoNote);
-            var notify = new CheckBox { Style = St("Chk"), IsChecked = cfg.NotifyUpdates, Margin = new Thickness(0, 12, 0, 0) };
-            notify.Content = T("  Уведомлять о новой версии в трее", 14);
-            notify.Click += (sender, args) =>
-            {
-                cfg.NotifyUpdates = notify.IsChecked == true;
-                if (!cfg.Save())
-                {
-                    cfg.NotifyUpdates = !cfg.NotifyUpdates;
-                    notify.IsChecked = cfg.NotifyUpdates;
-                    MessageBox.Show(this, "Не удалось сохранить настройку уведомлений.", "Nolagi");
-                }
-            };
-            main.Children.Add(notify);
-            main.Children.Add(T("Одно уведомление на версию. Нажмите его, чтобы открыть Nolagi и выбрать «Обновить».", 12.5, "Mut"));
+            // автозапуск и уведомления живут в «Параметрах Nolagi»
+            var startWith = Btn("Чтобы режим включался сам, запускайте Nolagi вместе с Windows", "Link");
+            startWith.HorizontalAlignment = HorizontalAlignment.Left; startWith.Margin = new Thickness(30, 10, 0, 0);
+            startWith.Click += (s, e) => navPrefs.IsChecked = true;
+            main.Children.Add(startWith);
 
             // ждущая память
             bool suits = MemPurge.Suits;
@@ -306,7 +273,7 @@ namespace Pckit
                 var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Выберите exe-файл игры", Filter = "Программы (*.exe)|*.exe" };
                 if (dlg.ShowDialog(this) != true) return;
                 string exe = Path.GetFileName(dlg.FileName).ToLowerInvariant();
-                if (GameRules.Locked.Contains(exe)) { MessageBox.Show(this, "Это не игра, а системная программа или лаунчер — её нельзя добавить.", "Nolagi", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+                if (GameRules.Locked.Contains(exe)) { Tell("Это не игра", "Вы выбрали системную программу или лаунчер. Укажите exe самой игры."); return; }
                 if (!cfg.Games.Contains(exe) && !GameRules.BuiltInGames.ContainsKey(exe)) { cfg.Games.Add(exe); cfg.Save(); }
                 ShowGameMode();
             };
@@ -343,9 +310,9 @@ namespace Pckit
             {
                 Dictionary<string, string> old;
                 if (!cfg.Profiles.TryGetValue(editingProfile, out old)) return;
-                if (MessageBox.Show(this, "Сбросить отдельные правила для " + names[editingProfile] + "?", "Nolagi", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                if (!Ask("Вернуть общие правила?", "Отдельные правила для «" + names[editingProfile] + "» удалятся.", "Вернуть общие")) return;
                 cfg.Profiles.Remove(editingProfile);
-                if (!cfg.Save()) { cfg.Profiles[editingProfile] = old; MessageBox.Show(this, "Не удалось сохранить профиль.", "Nolagi"); }
+                if (!cfg.Save()) { cfg.Profiles[editingProfile] = old; Tell("Не удалось сохранить профиль"); }
                 await FillGmApps(list);
             };
             update();
@@ -498,7 +465,7 @@ namespace Pckit
                     if (!cfg.Save())
                     {
                         if (existed) rules[a.Exe] = old; else rules.Remove(a.Exe);
-                        MessageBox.Show(this, "Не удалось сохранить правило.", "Nolagi");
+                        Tell("Не удалось сохранить правило");
                     }
                     paint();
                 };

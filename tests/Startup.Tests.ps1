@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# тест движка автозагрузки: реальная автозагрузка только читается, запись — в HKCU:\Software\pckit-test
+# тест движка автозагрузки: реальная автозагрузка только читается, запись — в HKCU:\Software\pckit-test-Startup
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $script:PckitEngineDir = Join-Path $root 'engine'
@@ -38,8 +38,8 @@ Check 'записи — объекты, а не вложенный массив'
 foreach ($e in $entries) { Write-Host ('      {0,-34} {1,-9} {2,-20} {3}' -f $e.Name, $(if ($e.Enabled) { 'вкл' } else { 'выкл' }), $e.Advice, $e.Publisher) -ForegroundColor DarkGray }
 
 # 4. выключить/включить и откат — на фиктивной записи в тестовой ветке
-$testKey = 'HKCU:\Software\pckit-test\StartupApproved\Run'
-Remove-Item -LiteralPath 'HKCU:\Software\pckit-test' -Recurse -Force -ErrorAction SilentlyContinue
+$testKey = 'HKCU:\Software\pckit-test-Startup\StartupApproved\Run'
+Remove-Item -LiteralPath 'HKCU:\Software\pckit-test-Startup' -Recurse -Force -ErrorAction SilentlyContinue
 $fake = [pscustomobject]@{ Name = 'FakeApp'; ApprovedPath = $testKey; ApprovedName = 'FakeApp'; Enabled = $true }
 Check 'нет записи = включено' (Get-PckitApprovedState -ApprovedPath $testKey -Name 'FakeApp')
 
@@ -63,7 +63,7 @@ Check 'включение записано (02)' ((Get-Item -LiteralPath $testKe
 [void](Restore-PckitJournal -Journal $j2 -Run)
 Check 'откат вернул прежние байты' ((Get-Item -LiteralPath $testKey).GetValue('FakeApp')[4] -eq 1)
 
-Remove-Item -LiteralPath 'HKCU:\Software\pckit-test' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'HKCU:\Software\pckit-test-Startup' -Recurse -Force -ErrorAction SilentlyContinue
 
 # 5. задача планировщика: своя тестовая задача \NolagiTest\, выключить/включить и откат
 $tn = 'FakeUpdater'; $tp = '\NolagiTest\'

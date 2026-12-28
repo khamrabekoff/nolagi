@@ -478,8 +478,8 @@ namespace Pckit
                         curSection = UndoFilter;
                         search.Text = "";
                         ApplyFilter();
-                        if (ReviewChanges(candidates, true))
-                            await RunWithOverlay("Откатываю настройки", "undo", candidates.Select(i => i.Id).ToList());
+                        var chosen = ReviewChanges(candidates, true);
+                        if (chosen != null) await RunWithOverlay("Откатываю настройки", "undo", chosen.Select(i => i.Id).ToList());
                     };
                     c.Children.Add(review);
                 }
