@@ -261,6 +261,8 @@ namespace Pckit
             InitFpsAny();
             InitGameMode();
             InitMatch();
+            tipsRepaired = J.B(res, "tipsFixed");
+            if (tipsRepaired) await Task.WhenAny(Task.Run(() => TrayNotices.Refresh()), Task.Delay(3000));
             StartGuard(AnnounceUpdate());   // два уведомления подряд не показываем: сбившиеся настройки видны на главной
             if (navPc.IsChecked == true && (drifted.Count > 0 || cfg.NewsFrom != null)) ShowMyPc();
             if (!neverShown) { AskConsentOnce(); StartHomeCheck(); }   // при запуске в трей окно не показывается — спросим в следующий раз

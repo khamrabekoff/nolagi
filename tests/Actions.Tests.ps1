@@ -220,12 +220,14 @@ try {
         [void](Save-PckitJournal -Journal $j)
         Remove-ItemProperty -LiteralPath $testKey -Name EnableBalloonTips -ErrorAction SilentlyContinue
         if ($null -ne $Now) { New-ItemProperty -LiteralPath $testKey -Name EnableBalloonTips -Value $Now -PropertyType DWord -Force | Out-Null }
+        New-ItemProperty -LiteralPath $testKey -Name DisallowShaking -Value 1 -PropertyType DWord -Force | Out-Null
     }
     $tips = { (Get-ItemProperty -LiteralPath $testKey).EnableBalloonTips }
     Set-Snappy @(@($false, $null), @($true, 0)) 0
     Assert-That 'значения раньше не было: убираем' ((Repair-PckitBalloonTips) -and $null -eq (& $tips))
     $j = Read-PckitJournal
-    Assert-That 'в журнале осталось только остальное' ($j.registry.Count -eq 1 -and $j.registry[0].name -eq 'DisallowShaking')
+    Assert-That 'записи целы, повторная больше не хранит наш ноль' ($j.registry.Count -eq 3 -and -not $j.registry[1].existed -and $null -eq $j.registry[1].value)
+    New-ItemProperty -LiteralPath $testKey -Name EnableBalloonTips -Value 0 -PropertyType DWord -Force | Out-Null
     Assert-That 'второй раз ничего не делает' (-not (Repair-PckitBalloonTips))
     Set-Snappy @(, @($true, 1)) 0
     Assert-That 'было включено: включаем' ((Repair-PckitBalloonTips) -and (& $tips) -eq 1)
@@ -233,6 +235,13 @@ try {
     Assert-That 'человек выключил сам, ещё до Nolagi: не трогаем' (-not (Repair-PckitBalloonTips) -and (& $tips) -eq 0)
     Set-Snappy @(, @($false, $null)) 1
     Assert-That 'человек уже включил обратно: не трогаем' (-not (Repair-PckitBalloonTips) -and (& $tips) -eq 1)
+    # другой пользователь ПК открыл Nolagi первым: журнал общий, но настройку включал не он
+    Set-Snappy @(, @($false, $null)) $null
+    Remove-ItemProperty -LiteralPath $testKey -Name DisallowShaking
+    Assert-That 'чужой пользователь: ничего не меняем и не отмечаем' (-not (Repair-PckitBalloonTips) -and -not (Read-PckitJournal).registry[0].tipsFor)
+    $j = Read-PckitJournal; $j.registry[0] | Add-Member -NotePropertyName tipsFor -NotePropertyValue 'S-1-5-21-1' -Force; [void](Save-PckitJournal -Journal $j)
+    foreach ($n in @('DisallowShaking', 1), @('EnableBalloonTips', 0)) { New-ItemProperty -LiteralPath $testKey -Name $n[0] -Value $n[1] -PropertyType DWord -Force | Out-Null }
+    Assert-That 'потом открыл тот, кто включал: возвращаем и ему' ((Repair-PckitBalloonTips) -and $null -eq (& $tips) -and (Read-PckitJournal).registry[0].tipsFor -match '^S-1-5-21-1;S-1-')
 } catch {
     $script:Fail++
     Write-Host ('FAIL  необработанное исключение: {0}' -f $_.Exception.Message) -ForegroundColor Red

@@ -54,18 +54,38 @@ namespace Pckit
         }
     }
 
+    /// Проводнику: настройки уведомлений в реестре изменились, перечитай.
+    static class TrayNotices
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr wnd, int msg, IntPtr w, string l, int flags, int ms, out IntPtr result);
+
+        public static void Refresh()
+        {
+            IntPtr r;
+            try { SendMessageTimeout(new IntPtr(0xffff), 0x001A, IntPtr.Zero, "TraySettings", 2, 500, out r); } catch { }   // WM_SETTINGCHANGE, SMTO_ABORTIFHUNG
+        }
+    }
+
     public partial class MainWindow
     {
+        bool tipsRepaired;      // в этот запуск вернули уведомления, которые выключала прежняя «Быстрее меню и проводник»
+        CheckBox prefsAuto;     // галочка автозапуска на открытой странице «Параметры Nolagi»
+
         /// Один раз после обновления. Возвращает true, если показали уведомление Windows.
         bool AnnounceUpdate()
         {
             string last = cfg.LastVersion;
-            if (last == App.Version) return false;
+            bool again = cfg.NoticeAgain && cfg.NewsFrom != null;
+            if (last == App.Version && !again) return false;
             bool updated = WhatsNew.Updated(last, App.Version, cfg.Asked);
             if (updated && cfg.NewsFrom == null) cfg.NewsFrom = last;     // карточка ждёт, пока её не закроют, даже через несколько обновлений
+            bool notify = (updated || again) && startHidden && neverShown && cfg.NotifyUpdates && tray != null;
             cfg.LastVersion = App.Version;
+            // Проводник мог ещё не узнать, что уведомления снова включены: если «Что нового» не откроют, повторим при следующем запуске
+            cfg.NoticeAgain = notify && tipsRepaired;
             cfg.Save();
-            if (!updated || !startHidden || !neverShown || !cfg.NotifyUpdates || tray == null) return false;
+            if (!notify) return false;
             return Balloon("Nolagi обновилась до " + App.Version, "Нажмите, чтобы посмотреть, что нового.", ShowWhatsNew);
         }
 
@@ -155,6 +175,7 @@ namespace Pckit
         {
             bool ok = await Task.Run(() => { try { return Autostart.Set(true) && Autostart.On; } catch { return false; } });
             autoCache = ok;
+            if (prefsAuto != null) prefsAuto.IsChecked = ok;
             if (!ok) Tell("Автозапуск не включился", "Попробуйте ещё раз в «Параметрах Nolagi».");
         }
     }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace Pckit
@@ -136,6 +137,7 @@ namespace Pckit
             // ---- запуск
             var run = new StackPanel();
             var auto = new CheckBox { Style = St("Chk"), Margin = new Thickness(0, 12, 0, 0), IsEnabled = false, IsChecked = autoCache };
+            prefsAuto = auto;
             Named(auto, "Запускать Nolagi вместе с Windows");
             var autoBody = new StackPanel { MaxWidth = 700 };
             autoBody.Children.Add(T("Запускать Nolagi вместе с Windows"));
@@ -259,7 +261,11 @@ namespace Pckit
             var nick = Named(new TextBox { Style = St("Search"), MaxLength = 32, Margin = new Thickness(0, 4, 0, 0), Width = 260, HorizontalAlignment = HorizontalAlignment.Left }, "Ваш ник");
             nickBox.Children.Add(nick);
             sp.Children.Add(nickBox);
-            agree.Click += (s, e) => nickBox.Visibility = agree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            agree.Click += (s, e) =>
+            {
+                nickBox.Visibility = agree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                if (agree.IsChecked == true) Dispatcher.BeginInvoke(new Action(() => nickBox.BringIntoView()), DispatcherPriority.Loaded);
+            };
 
             CheckBox start = Autostart.Available ? AutostartCheck(false) : null;
             if (start != null) { start.Margin = new Thickness(0, 16, 0, 0); ((FrameworkElement)start.Content).Width = 440; sp.Children.Add(start); }
@@ -270,8 +276,13 @@ namespace Pckit
             bool confirmed = false;
             var ok = Btn("Начать", "Primary"); ok.MinWidth = 140; ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 20, 0, 0); ok.IsDefault = true;
             ok.Click += (s, e) => { confirmed = true; dlg.Close(); };
-            sp.Children.Add(ok);
-            dlg.Content = sp;
+            // на маленьком экране прокручивается текст, а кнопка всегда на виду
+            var frame = new DockPanel { Margin = sp.Margin };
+            sp.Margin = new Thickness(0);
+            DockPanel.SetDock(ok, Dock.Bottom);
+            frame.Children.Add(ok);
+            frame.Children.Add(new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+            dlg.Content = frame;
             dlg.ShowDialog();
             cfg.Nick = confirmed && agree.IsChecked == true ? (nick.Text ?? "").Trim() : "";
             cfg.Asked = true;

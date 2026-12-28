@@ -208,14 +208,23 @@ function Repair-PckitBalloonTips {
     $j = Read-PckitJournal
     $mine = @($j.registry | Where-Object { $_ -and [string]$_.act -eq 'explorer.snappy' -and [string]$_.name -eq 'EnableBalloonTips' })
     if (-not $mine.Count) { return $false }
-    $path = [string]$mine[0].path
+    $first = $mine[0]
+    # журнал общий для всех пользователей ПК, а значение у каждого своё: отмечаем, кому уже вернули, и записи не удаляем
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (([string]$first.tipsFor -split ';') -contains $me) { return $false }
+    $path = [string]$first.path
+    # у этого пользователя настройку не включали — его уведомления не наше дело
+    $now = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+    if (-not $now -or ($now.DisallowShaking -ne 1 -and $now.Start_NotifyNewApps -ne 0)) { return $false }
     $fixed = $false
     # меняем, только если там всё ещё наш ноль; первая запись хранит то, что было до Nolagi
     if ((Test-PckitRegValue -Path $path -Name 'EnableBalloonTips') -and [int](Get-ItemProperty -LiteralPath $path).EnableBalloonTips -eq 0) {
-        if (-not $mine[0].existed) { Remove-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips'; $fixed = $true }
-        elseif ([int]$mine[0].value -ne 0) { Set-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips' -Value ([int]$mine[0].value) -Type 'DWord'; $fixed = $true }
+        if (-not $first.existed) { Remove-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips'; $fixed = $true }
+        elseif ([int]$first.value -ne 0) { Set-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips' -Value ([int]$first.value) -Type 'DWord'; $fixed = $true }
     }
-    foreach ($e in $mine) { $j.registry.Remove($e) }
+    # повторные включения записали как «было» уже наш ноль: откат последней партии не должен его вернуть
+    foreach ($e in $mine) { $e.existed = $first.existed; $e.type = $first.type; $e.value = $first.value }
+    $first | Add-Member -NotePropertyName tipsFor -NotePropertyValue ((@([string]$first.tipsFor -split ';') + $me | Where-Object { $_ }) -join ';') -Force
     [void](Save-PckitJournal -Journal $j)
     return $fixed
 }

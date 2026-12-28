@@ -68,6 +68,8 @@ try {
     $ver = { param($f, $t) (@([Pckit.WhatsNew]::Between($log, $f, $t)) | ForEach-Object Version) -join ',' }
     Assert-That 'перескочили через версии: показываем все пропущенные' ((& $ver '2.1.0' '2.2.1') -eq '2.2.1,2.2.0') (& $ver '2.1.0' '2.2.1')
     Assert-That 'прошлая версия неизвестна: только текущая' ((& $ver '' '2.2.1') -eq '2.2.1') (& $ver '' '2.2.1')
+    $before = { param($json) [Pckit.Settings]::VersionBefore([Pckit.J]::Parse($json)) }
+    Assert-That 'прежняя версия узнаётся по файлу настроек' ((& $before '{"matchReport":false,"autoUpdate":true}') -eq '2.2.0' -and (& $before '{"autoUpdate":false}') -eq '2.1.0' -and (& $before '{"asked":true}') -eq '2.0.1')
     Assert-That 'разметка убрана' ([Pckit.WhatsNew]::Plain('- **Жирное.** Текст `x`') -eq '•  Жирное. Текст x')
     Assert-That 'обновились — сообщаем' ([Pckit.WhatsNew]::Updated('2.2.0', '2.2.1', $true) -and [Pckit.WhatsNew]::Updated('', '2.2.1', $true))
     Assert-That 'новичку и без обновления — молчим' (-not [Pckit.WhatsNew]::Updated('', '2.2.1', $false) -and -not [Pckit.WhatsNew]::Updated('2.2.1', '2.2.1', $true) -and -not [Pckit.WhatsNew]::Updated('2.3.0', '2.2.1', $true))
