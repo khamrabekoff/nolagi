@@ -34,20 +34,32 @@ jobs:
           }
           if ($failed.Count) { Write-Host ("Упали: " + ($failed -join ', ')); exit 1 }
 
-      - name: Сквозная проверка — применить, откатить, установить, удалить
-        # раннер одноразовый: здесь можно менять настройки Windows по-настоящему
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\e2e.ps1
-
-      - name: Сквозная проверка — автообновление
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\update.ps1
-
       - name: Собранный Nolagi.exe (без статистики)
         uses: actions/upload-artifact@v4
         with:
           name: Nolagi-ci
           path: dist/Nolagi.exe
+
+  # раннеры одноразовые: здесь можно менять настройки Windows по-настоящему. Проверки идут одновременно, каждая на своей машине
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'применить, откатить, установить, удалить', script: e2e }
+          - { name: 'автообновление', script: update }
+          - { name: 'разбор матча', script: match }
+    name: 'сквозная: ${{ matrix.name }}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка Nolagi.exe
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
+      - name: Проверка
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\${{ matrix.script }}.ps1
 
   portable:
     # тесты отката и защиты профиля не зависят от Windows — быстрый прогон в PowerShell 7

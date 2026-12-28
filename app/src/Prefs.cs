@@ -68,7 +68,7 @@ namespace Pckit
                 try { stagedUpdate = await Updater.Download(rel, null); stagedSha = sha; }
                 catch (Exception ex) { stagedUpdate = null; Log.Write("update", ex.Message); return false; }   // останется кнопка «Обновить»
             }
-            bool idle = !IsVisible && !Busy && gm.Game == null && (tracker == null || !tracker.Recording);
+            bool idle = !IsVisible && !Busy && gm.Game == null && (match == null || !match.InGame) && !quickRunning && (tracker == null || !tracker.Recording);
             if (!idle || reallyExit) return false;
             string file = stagedUpdate;
             stagedUpdate = null;

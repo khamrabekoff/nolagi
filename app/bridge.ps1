@@ -63,6 +63,7 @@ try {
             latest    = $last.Latest
             previous  = $last.Previous
             readError = $readError
+            log       = [string](Get-PckitCs2ConsoleLog)
         }
     }
 

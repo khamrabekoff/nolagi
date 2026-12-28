@@ -175,11 +175,13 @@ namespace Pckit
         long recStarted;
         // ETW delivers events in batches. Match each timestamp to the foreground window at that time.
         readonly List<KeyValuePair<long, uint>> focus = new List<KeyValuePair<long, uint>>();
+        string only;   // записывать только эту игру (имя процесса); null — любое активное окно
         void TrackFocus(uint pid, string name)
         {
             lock (sync)
             {
                 if (!recording) return;
+                if (only != null && !string.Equals(name, only, StringComparison.OrdinalIgnoreCase)) pid = 0;
                 if (pid != 0) recNames[pid] = name;
                 if (focus.Count == 0 || focus[focus.Count - 1].Value != pid)
                     focus.Add(new KeyValuePair<long, uint>(Stopwatch.GetTimestamp(), pid));
@@ -389,15 +391,31 @@ namespace Pckit
         }
 
         // ---------------------------------------------------------------- запись замера
-        public void BeginRecording()
+        public void BeginRecording(string onlyProcess = null)
         {
             lock (sync)
             {
+                only = onlyProcess;
                 rec.Clear(); recNames.Clear(); focus.Clear();
                 recStarted = Stopwatch.GetTimestamp();
                 recording = true;
             }
             FollowForeground();
+        }
+
+        /// Остановить запись и отдать сами отметки кадров: для разбора матча. focus — когда игра была активным окном.
+        public void EndRaw(out long[] ticks, out List<KeyValuePair<long, bool>> inFocus)
+        {
+            recording = false;
+            lock (sync)
+            {
+                bool primary = rec.Any(kv => kv.Key.Kind != 3 && kv.Value.Count > 100);
+                var best = rec.Where(kv => !primary || kv.Key.Kind != 3).OrderByDescending(kv => kv.Value.Count).Select(kv => kv.Value).FirstOrDefault();
+                ticks = best == null ? new long[0] : best.ToArray();
+                Array.Sort(ticks);
+                inFocus = focus.Select(x => new KeyValuePair<long, bool>(x.Key, x.Value != 0)).ToList();
+                rec.Clear(); recNames.Clear(); focus.Clear();
+            }
         }
 
         /// Остановить запись; результат — по процессу и цепочке с наибольшим числом кадров (это и есть игра).

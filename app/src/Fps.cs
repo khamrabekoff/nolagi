@@ -66,6 +66,7 @@ namespace Pckit
                 sp.Children.Add(Note(fpsError, "Bad", "BadSoft"));
                 fpsError = null;
             }
+            if (bench != null && J.B(bench, "cs2")) sp.Children.Add(QuickCard());
             AddAnyGameCards(sp);
             AddAnyHistory(sp);
             if (fpsResult != null) sp.Children.Add(ResultCard(fpsResult));
