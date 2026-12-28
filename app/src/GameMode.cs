@@ -63,7 +63,7 @@ namespace Pckit
         /// После построения окна: игровой режим, если он был включён.
         void InitGameMode()
         {
-            if (startHidden || cfg.GameModeOn) EnsureTray();
+            if (startHidden || KeepInTray) EnsureTray();
             if (neverShown && tray == null) ShowFromTray();
             // сначала вернуть то, что не вернул прошлый запуск (если он упал посреди игры), потом следить за играми
             Task.Run(() => GameModeEngine.RecoverAfterCrash())
@@ -120,7 +120,7 @@ namespace Pckit
             }
             if (tray != null)
             {
-                string tip = "Nolagi — игровой режим: " + s;
+                string tip = !cfg.GameModeOn && match != null ? "Nolagi — разбор матча: " + match.Status : "Nolagi — игровой режим: " + s;
                 tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;   // ограничение Windows
                 if (trayGameItem != null) trayGameItem.Checked = cfg.GameModeOn;
             }
@@ -134,7 +134,7 @@ namespace Pckit
             {
                 Task.Run(() => gm.End(true));
                 if (gmTimer != null) gmTimer.Stop();
-                if (IsVisible) RemoveTray();
+                if (IsVisible && !KeepInTray) RemoveTray();
             }
             RenderGmStatus();
         }
@@ -157,7 +157,7 @@ namespace Pckit
                 menu.Items.Add("Выход", null, (s, e) => { reallyExit = true; Close(); });
                 tray.ContextMenuStrip = menu;
                 tray.MouseClick += (s, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray(); };
-                tray.BalloonTipClicked += (s, e) => Dispatcher.BeginInvoke(new Action(ShowFromTray));
+                tray.BalloonTipClicked += (s, e) => Dispatcher.BeginInvoke(new Action(() => { ShowFromTray(); var go = balloonAction; balloonAction = null; if (go != null) go(); }));
                 tray.Visible = true;
                 RenderGmStatus();
             }
@@ -186,14 +186,14 @@ namespace Pckit
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
             Topmost = true; Topmost = false;   // поверх остальных окон, но не навсегда
-            if (!cfg.GameModeOn) RemoveTray();
+            if (!KeepInTray) RemoveTray();
             if (shell != null) { AskConsentOnce(); StartHomeCheck(); }
         }
 
         /// Крестик при включённом игровом режиме: прячемся в трей, иначе игровой режим перестанет работать.
         bool HideToTrayInstead()
         {
-            if (reallyExit || !cfg.GameModeOn) return false;
+            if (reallyExit || !KeepInTray) return false;
             EnsureTray();
             if (tray == null) return false;
             Hide();
@@ -201,7 +201,7 @@ namespace Pckit
             if (!cfg.TrayHintShown)
             {
                 cfg.TrayHintShown = true; cfg.Save();
-                tray.ShowBalloonTip(5000, "Nolagi работает в трее", "Игровой режим включён. Чтобы выйти совсем — правый клик по значку → «Выход».", System.Windows.Forms.ToolTipIcon.Info);
+                tray.ShowBalloonTip(5000, "Nolagi работает в трее", "Так он заметит игру. Чтобы выйти совсем — правый клик по значку → «Выход».", System.Windows.Forms.ToolTipIcon.Info);
             }
             return true;
         }

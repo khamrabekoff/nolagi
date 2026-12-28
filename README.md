@@ -28,12 +28,13 @@
 
 | Вкладка | Что там |
 |---|---|
-| **Главная** | Сколько рекомендаций есть для вашего ПК, что сейчас мешает играм и какое стоит железо. |
+| **Главная** | Сколько рекомендаций есть для вашего ПК, что сейчас мешает играм и какое стоит железо. Если обновление Windows сбросило ваши настройки, здесь можно их вернуть. |
 | **Помощник** | Задайте короткий вопрос, например «Почему CS2 идёт рывками?» или «Что откатить?». Локальные правила анализируют ваши замеры и результаты проверки. Помощник не запускает команды из текста. |
 | **Настройки** | Около 100 настроек в разделах «Игры», «Видеокарта», «Производительность», «Система», «Приватность и ИИ», «На свой риск». У каждой — что она делает, какой даёт эффект и подходит ли вашему ПК. Рекомендации отмечаются одной кнопкой. Перед применением создаётся точка восстановления Windows. Если параметрам запуска CS2 мешает открытый Steam, Nolagi предложит закрыть его и потом запустит снова. В экспертном режиме доступны дополнительные ручные настройки и приоритет игр. |
 | **Игровой режим** | Профили CS2, Dota 2, Valorant, Fortnite и своих игр. Общие правила для фоновых программ можно изменить отдельно для каждой игры. Закрытие только по запросу, без принудительного завершения. Включение автозапуска не меняет игровой режим. |
+| **Разбор матча** | Записывает игру от запуска до выхода и показывает, сколько было фризов, что совпало с ними по времени (программа, нагрев, память) и где терялась связь: дома или у провайдера. Включается отдельно, отчёты остаются на ПК. |
 | **Мониторинг** | Видеокарта, процессор, память и самые прожорливые программы в реальном времени. Для NVIDIA — почему карта сбрасывает частоты (перегрев, лимит питания). |
-| **Замер FPS** | Оверлей (Ctrl+F12), запись (Ctrl+F11), график, 1% low и длинные интервалы между событиями Windows. Назовите маршрут и сделайте по 3–5 записей до и после изменения одной настройки. Сравниваются последовательные серии одной игры, сцены и источника длительностью от минуты и 1 000 кадров. Допустимая разница длительности — до 25%. Сводка показывает загрузку ЦП и доступную память, а при поддержке NVIDIA ещё и загрузку и температуру GPU. Карточка «CS2 · Проверить одну настройку» подсказывает следующий шаг и не называет результат улучшением, если замеры расходятся или неотличимы от разброса. При ухудшении можно открыть журнал отката. Отдельно доступен результат карты «CS2 FPS Benchmark». |
+| **Замер FPS** | Проверка одной кнопкой: Nolagi сам запускает карту «CS2 FPS Benchmark» до и после настроек и сравнивает. Оверлей (Ctrl+F12), запись (Ctrl+F11), график, 1% low и длинные интервалы между событиями Windows. Назовите маршрут и сделайте по 3–5 записей до и после изменения одной настройки. Сравниваются последовательные серии одной игры, сцены и источника длительностью от минуты и 1 000 кадров. Допустимая разница длительности — до 25%. Сводка показывает загрузку ЦП и доступную память, а при поддержке NVIDIA ещё и загрузку и температуру GPU. Карточка «CS2 · Проверить одну настройку» подсказывает следующий шаг и не называет результат улучшением, если замеры расходятся или неотличимы от разброса. При ухудшении можно открыть журнал отката. Отдельно доступен результат карты «CS2 FPS Benchmark». |
 | **Проверка** | Что мешает играм: одна планка памяти, выключенный Resizable BAR, старый драйвер, мало места. Ремонт Windows (системные файлы, сброс сети) и выбор самого быстрого DNS. Перезагрузка в BIOS с подсказками, где у вашей платы XMP и Resizable BAR. Кнопка «Отправить отчёт о проблеме» — если появились фризы или что-то не откатилось. |
 | **Чистка** | Временные файлы, кэши браузеров и шейдеров, старые драйверы: видно, сколько места освободится. |
 | **Приложения** | Удаление ненужных встроенных приложений Windows. |
@@ -42,6 +43,8 @@
 | **Параметры Nolagi** | Тема (как в Windows, светлая, тёмная), запуск вместе с Windows, автообновление, уведомления, статистика и ник. |
 
 Спорные твики собраны в разделе «На свой риск» и выключены, пока вы не отметите их сами. Популярные «ускорения», которые не работают (Nagle, HPET, «очистка памяти»), не включаются вообще: в разделе «Мифы» объяснено почему.
+
+![Разбор матча](docs/images/match.png)
 
 ![Настройки Nolagi](docs/images/settings.png)
 
@@ -74,6 +77,6 @@ Nolagi вырос из **pckit by odilbek** — прежней версии в �
 
 **Nolagi** is a free Windows 10/11 tuning tool for gamers (CS2, Dota 2 and others). It reads your hardware, recommends the settings that fit your PC, and records every change in an undo journal, so settings can be reverted with one click. It never touches Windows Defender, UAC, VBS, the boot loader or security updates, so it is safe to use with FACEIT and VAC.
 
-Features: about 100 documented tweaks in sections (games, GPU, performance, system, privacy and AI, at your own risk), NVIDIA per-game driver profiles, a CS2 FPS benchmark, a PC health check (RAM channels, Resizable BAR, driver age), Windows repair (DISM/SFC, network reset), a DNS benchmark, cleanup, built-in app removal, a startup manager and signed automatic updates. The interface is in Russian.
+Features: about 100 documented tweaks in sections (games, GPU, performance, system, privacy and AI, at your own risk), NVIDIA per-game driver profiles, a post-game stutter report (what your PC and network were doing at each freeze), an automatic before/after CS2 benchmark, a guard that spots settings reset by Windows updates, a PC health check (RAM channels, Resizable BAR, driver age), Windows repair (DISM/SFC, network reset), a DNS benchmark, cleanup, built-in app removal, a startup manager and signed automatic updates. The interface is in Russian.
 
 Download **Nolagi.exe** from the [latest release](https://github.com/khamrabekoff/nolagi/releases/latest). Anonymous statistics are sent only with your consent, see [PRIVACY.md](PRIVACY.md). Licensed under [GPL-3.0](LICENSE).

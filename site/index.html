@@ -45,6 +45,8 @@
       "acceptedAnswer": { "@type": "Answer", "text": "Да. Каждое изменение записывается в журнал: на вкладке «Откат» можно вернуть одну настройку или все сразу. Перед применением создаётся точка восстановления Windows." } },
     { "@type": "Question", "name": "Сколько FPS прибавит Nolagi?",
       "acceptedAnswer": { "@type": "Answer", "text": "Зависит от ПК: на системе, которую никто не настраивал, обычно заметно ровнее кадры и выше 1% low, на уже настроенной — немного. Поэтому в программе есть замер: сравните FPS до и после." } },
+    { "@type": "Question", "name": "Как узнать, откуда фризы?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Включите «Разбор матча» и сыграйте как обычно. После выхода из игры Nolagi покажет, сколько было фризов и что происходило в эти моменты: какая программа занимала процессор, перегревалась ли видеокарта, хватало ли памяти и где терялась связь. Это подсказка по совпадению времени, а не доказательство. Отчёты остаются на вашем ПК." } },
     { "@type": "Question", "name": "Что делает игровой режим?",
       "acceptedAnswer": { "@type": "Answer", "text": "Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно." } },
     { "@type": "Question", "name": "Как Nolagi обновляется?",
@@ -302,7 +304,7 @@ footer a:hover{color:var(--ink)}
         <a class="btn btn-p" id="dl" href="https://github.com/khamrabekoff/nolagi/releases/latest/download/Nolagi.exe">Скачать для Windows<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg></span></a>
         <a class="btn btn-g" href="https://github.com/khamrabekoff/nolagi">Открытый код<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
       </div>
-      <div class="meta rv d4"><span id="ver">v2.1.0</span><span>Windows 10 / 11</span><span>≈ 550 КБ</span><span>GPL-3.0</span></div>
+      <div class="meta rv d4"><span id="ver">v2.2.0</span><span>Windows 10 / 11</span><span>≈ 610 КБ</span><span>GPL-3.0</span></div>
     </div>
 
     <div class="hud-wrap rv d2">
@@ -345,7 +347,7 @@ footer a:hover{color:var(--ink)}
       <div class="b-2 rv d1"><div class="shell"><div class="core">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></div>
         <h3>Откат одной кнопкой</h3>
-        <p>Каждое изменение пишется в журнал. Вернуть можно одну настройку или все сразу, плюс точка восстановления Windows.</p>
+        <p>Каждое изменение пишется в журнал. Вернуть можно одну настройку или все сразу. А если обновление Windows сбросит ваши настройки, Nolagi это заметит.</p>
         <div class="timeline"><div><i></i>MSI для видеокарты · включено</div><div><i></i>Игровой режим · включено</div><div class="undo"><i></i>Откат · всё как было</div></div>
       </div></div></div>
 
@@ -358,8 +360,8 @@ footer a:hover{color:var(--ink)}
 
       <div class="b-4 rv"><div class="shell"><div class="core">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 17l5-6 4 4 9-10"/><path d="M15 5h6v6"/></svg></div>
-        <h3>FPS в любой игре</h3>
-        <p>Оверлей поверх игры и запись замера: средний FPS, 1% и 0.1% low.</p>
+        <h3>Откуда фризы</h3>
+        <p>«Разбор матча» после игры показывает, что совпало с фризами: программа, нагрев, память или интернет. Плюс FPS поверх любой игры.</p>
         <div class="mini-ov">FPS<b>287</b>1% low 201 · 3.5 мс</div>
       </div></div></div>
 
@@ -396,15 +398,15 @@ footer a:hover{color:var(--ink)}
 
 <section id="fps">  <div class="wrap split">
     <div class="rv">
-      <span class="eyebrow">Замер FPS</span>
-      <h2>Считает кадры, не трогая игру</h2>
-      <p class="sub">Назовите маршрут и сделайте по три замера до и после изменения настройки. Карточка «CS2 · Проверить одну настройку» покажет, хватает ли сопоставимых записей и отличается ли результат от обычного разброса. Nolagi не меняет настройки сам. Замеры остаются на ПК.</p>
+      <span class="eyebrow">Фризы и FPS</span>
+      <h2>Показывает, откуда фризы</h2>
+      <p class="sub">«Разбор матча» записывает игру и после выхода показывает, что совпало с фризами. А «Проверка одной кнопкой» сама прогонит карту CS2 до и после настроек и скажет, есть ли разница. Отчёты и замеры остаются на ПК.</p>
       <div class="keys">
         <div class="key"><kbd>Ctrl+F12</kbd><p><b>Оверлей поверх игры</b> — FPS, 1% low, время кадра и температура видеокарты в углу экрана.</p></div>
         <div class="key"><kbd>Ctrl+F11</kbd><p><b>Запись замера</b> прямо в игре — график по секундам, долгие интервалы и сравнение с исходным результатом.</p></div>
       </div>
     </div>
-    <div class="rv d1"><div class="shell"><div class="core"><img src="img/4-zamer-fps.png" width="1224" height="732" loading="lazy" alt="Вкладка «Замер FPS» в Nolagi"></div></div></div>
+    <div class="rv d1"><div class="shell"><div class="core"><img src="img/5-razbor-matcha.png" width="1224" height="772" loading="lazy" alt="Вкладка «Разбор матча» в Nolagi: фризы и то, что с ними совпало"></div></div></div>
   </div>
 </section>
 
@@ -464,6 +466,7 @@ footer a:hover{color:var(--ink)}
       <details><summary>Безопасно ли для FACEIT и VAC?<span class="pm"></span></summary><p>Да. Nolagi не ставит драйверы, не внедряется в игры и не выключает Защитник Windows, UAC и изоляцию ядра. Для CS2 используются только штатные команды игры и обычные настройки Windows и драйвера видеокарты.</p></details>
       <details><summary>Можно ли вернуть всё как было?<span class="pm"></span></summary><p>Да. Каждое изменение записывается в журнал: на вкладке «Откат» можно вернуть одну настройку или все сразу. Перед применением создаётся точка восстановления Windows.</p></details>
       <details><summary>Сколько FPS прибавит?<span class="pm"></span></summary><p>Зависит от компьютера. На системе, которую никто не настраивал, обычно заметно ровнее кадры и выше 1% low. На уже настроенной — немного. Поэтому в программе есть замер: проверьте сами, до и после.</p></details>
+      <details><summary>Как узнать, откуда фризы?<span class="pm"></span></summary><p>Включите «Разбор матча» и сыграйте как обычно. После выхода из игры Nolagi покажет, сколько было фризов и что происходило в эти моменты: какая программа занимала процессор, перегревалась ли видеокарта, хватало ли памяти и где терялась связь. Это подсказка по совпадению времени, а не доказательство. Отчёты остаются на вашем ПК.</p></details>
       <details><summary>Что делает игровой режим?<span class="pm"></span></summary><p>Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно.</p></details>
       <details><summary>Как Nolagi обновляется?<span class="pm"></span></summary><p>Сам: новая версия скачивается заранее и ставится, когда вы закрываете программу. Перед установкой проверяется подпись автора. Автообновление можно выключить в «Параметрах Nolagi».</p></details>
       <details><summary>Почему Windows пишет «Windows защитила ваш компьютер»?<span class="pm"></span></summary><p>У программы нет платного сертификата Windows, поэтому SmartScreen предупреждает о новом файле. Скачивайте Nolagi только со страницы проекта на GitHub: в описании выпуска есть контрольная сумма SHA-256, по ней можно проверить файл. Если есть сомнения, не запускайте его.</p></details>

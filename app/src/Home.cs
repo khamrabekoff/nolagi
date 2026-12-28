@@ -79,7 +79,9 @@ namespace Pckit
         {
             var body = new StackPanel { MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left };
             if (news.Count > 0) body.Children.Add(NewsCards());
+            if (drifted.Count > 0) body.Children.Add(HomeGuard());
             body.Children.Add(HomeAdvice());
+            body.Children.Add(HomeMatch());
             body.Children.Add(HomeFindings());
             body.Children.Add(HomeHardware());
             SetPage(PageFrame("Главная", null, Scroll(body)));

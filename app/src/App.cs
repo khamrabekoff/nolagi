@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.1.0";
+        public const string Version = "2.2.0";
 
         /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
         public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -153,7 +153,7 @@ namespace Pckit
         public MainWindow(bool hidden)
         {
             Title = "Nolagi";
-            Width = 1240; Height = 740; MinWidth = 900; MinHeight = 600;
+            Width = 1240; Height = Math.Max(600, Math.Min(800, SystemParameters.WorkArea.Height)); MinWidth = 900; MinHeight = 600;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             FontSize = 14;
@@ -260,6 +260,9 @@ namespace Pckit
             BuildShell();
             InitFpsAny();
             InitGameMode();
+            InitMatch();
+            StartGuard();
+            if (navPc.IsChecked == true && drifted.Count > 0) ShowMyPc();
             if (!neverShown) { AskConsentOnce(); StartHomeCheck(); }   // при запуске в трей окно не показывается — спросим в следующий раз
             Telemetry.Send("start", null);
             await CheckUpdates();
@@ -399,6 +402,8 @@ namespace Pckit
             navMon.Unchecked += (s, e) => StopMonitor();
             navGame = NavItem("", "Игровой режим", ShowGameMode);
             navGame.Unchecked += (s, e) => gmStatus = null;
+            navMatch = NavItem("\uE9D2", "Разбор матча", ShowMatch);
+            navMatch.Unchecked += (s, e) => matchStatus = null;
             navPrefs = NavItem("\uE713", "Параметры Nolagi", ShowPrefs);
             Action<string, RadioButton[]> group = (caption, list) =>
             {
@@ -406,7 +411,7 @@ namespace Pckit
                 foreach (var n in list) nav.Children.Add(n);
             };
             group(null, new[] { navPc, navAdvisor });
-            group("Игры", new[] { navSet, navGame, navFps, navMon });
+            group("Игры", new[] { navSet, navGame, navMatch, navFps, navMon });
             group("Компьютер", new[] { navCheck, navClean, navApps, navStart });
             nav.Children.Add(new Border { Height = 1, Background = Res("Line"), Margin = new Thickness(12, 12, 12, 8) });
             group(null, new[] { navUndo, navPrefs, navFeedback });
@@ -475,6 +480,7 @@ namespace Pckit
                 if (tray == null || !UpdateNotice.ShouldNotify(cfg, version, !IsVisible || WindowState == WindowState.Minimized)) return true;
                 try
                 {
+                    balloonAction = null;
                     tray.ShowBalloonTip(10000, "Доступна Nolagi " + version,
                         "Нажмите, чтобы открыть программу и выбрать «Обновить».", System.Windows.Forms.ToolTipIcon.Info);
                     cfg.NotifiedVersion = version;
@@ -1381,6 +1387,8 @@ namespace Pckit
                     UpdateBadge(it);
                     it.Check.IsChecked = false;
                 }
+                if (cmd == "undo") cfg.Watched.RemoveAll(ids.Contains);   // вернули сами: это не сбой
+                UpdateGuard();
                 UpdateGroupCounts();
                 ApplyFilter();
             }
@@ -1542,7 +1550,7 @@ namespace Pckit
                 if (!sessionEnding && !Ask("Nolagi ещё работает", "Если закрыть программу сейчас, часть настроек может остаться неприменённой.", "Закрыть", "Подождать", true)) e.Cancel = true;
             }
             base.OnClosing(e);
-            if (!e.Cancel) { StopFpsAny(); ShutdownGameMode(); }
+            if (!e.Cancel) { StopFpsAny(); StopMatch(); ShutdownGameMode(); }
             else reallyExit = false;
             if (!e.Cancel) InstallStagedOnExit();
             if (!e.Cancel && mon != null) { if (monTimer != null) monTimer.Stop(); mon.Dispose(); mon = null; }   // nvidia-smi не должен остаться жить
@@ -2210,6 +2218,7 @@ namespace Pckit
                     head = "Возвращено: " + J.N(r, "ok") + (J.N(r, "failed") > 0 ? ", не получилось: " + J.N(r, "failed") : "");
                     var outcome = new[] { new KeyValuePair<string, bool>("ALL", J.N(r, "failed") == 0 && undoCount == 0) };
                     cfg.RecordChanges("undoall", outcome);
+                    cfg.Watched.Clear(); drifted.Clear();
                     historyWriteFailed = !cfg.Save();
                     Telemetry.Send("rollback", outcome);
                     // что именно не вернулось — раньше в панель приходило только «откат: ошибка»
