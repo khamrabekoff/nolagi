@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# Builds dist\pckit.exe: C# (csc from .NET Framework 4.x, already in Windows) + embedded engine payload.
+# Builds dist\Nolagi.exe: C# (csc from .NET Framework 4.x, already in Windows) + embedded engine payload.
 param([switch]$Dev)
 $ErrorActionPreference = 'Stop'
 $app = $PSScriptRoot
@@ -9,10 +9,15 @@ $dist = Join-Path $repo 'dist'
 if (Test-Path $obj) { Remove-Item $obj -Recurse -Force }
 New-Item -ItemType Directory -Force $obj, $dist | Out-Null
 
-# payload: engine\, data\, recipes\, app\bridge.ps1 (same layout as the repo)
+# payload: only what the app really runs (same layout as the repo). The old pckit profile tools (Packer, Applier, Catalog…)
+# stay in the repo for legacy\, but must not ship inside the exe: they export Wi-Fi profiles and drivers, the app never calls them.
+# tests\Payload.Tests.ps1 fails if bridge.ps1 starts to need a file that is not listed here.
+$engineFiles = 'Actions', 'Bench', 'Clean', 'Common', 'Cs2', 'Diag', 'Driver', 'GamePriority', 'Hardware', 'Health', 'Journal', 'Nvidia', 'RestorePoint', 'Smart', 'Startup', 'Tools', 'Work'
+$dataFiles = 'actions.json', 'work-apps.json', 'work-profile.json'
 $stage = Join-Path $obj 'payload'
-New-Item -ItemType Directory -Force (Join-Path $stage 'app') | Out-Null
-foreach ($d in 'engine', 'data', 'recipes') { Copy-Item (Join-Path $repo $d) (Join-Path $stage $d) -Recurse }
+New-Item -ItemType Directory -Force (Join-Path $stage 'app'), (Join-Path $stage 'engine'), (Join-Path $stage 'data') | Out-Null
+foreach ($f in $engineFiles) { Copy-Item (Join-Path $repo "engine\$f.ps1") (Join-Path $stage 'engine') }
+foreach ($f in $dataFiles) { Copy-Item (Join-Path $repo "data\$f") (Join-Path $stage 'data') }
 Copy-Item (Join-Path $app 'bridge.ps1') (Join-Path $stage 'app\bridge.ps1')
 $zip = Join-Path $obj 'payload.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -20,10 +25,12 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 # server key lives outside the repo (never committed)
 $keyFile = Join-Path $obj 'appkey.txt'
-$secrets = Join-Path (Split-Path -Parent $repo) 'server\SECRETS.txt'
+# рядом с репозиторием или уровнем выше; тестовая сборка всегда без ключа: ничего не отправляет и не считается посещением
+$up = Split-Path -Parent $repo
+$secrets = @((Join-Path $up 'server\SECRETS.txt'), (Join-Path (Split-Path -Parent $up) 'server\SECRETS.txt')) | Where-Object { Test-Path $_ } | Select-Object -First 1
 $key = ''
-if (Test-Path $secrets) { $key = ((Get-Content $secrets -Encoding UTF8 | Where-Object { $_ -match 'X-Pckit-Key' }) -replace '^.*:\s*', '').Trim() }
-if (-not $key) { Write-Warning 'server key not found: statistics will be off in this build' }
+if ($secrets -and -not $Dev) { $key = ((Get-Content $secrets -Encoding UTF8 | Where-Object { $_ -match 'X-Pckit-Key' }) -replace '^.*:\s*', '').Trim() }
+if (-not $key -and -not $Dev) { Write-Warning 'server key not found: statistics will be off in this build' }
 [IO.File]::WriteAllText($keyFile, $key)
 
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

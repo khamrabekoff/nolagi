@@ -9,7 +9,7 @@ function Invoke-PckitRepairSystem {
     param([scriptblock]$OnStep)
     $sys = [Environment]::SystemDirectory
     if ($OnStep) { & $OnStep 'DISM: проверяю и чиню хранилище компонентов Windows (самая долгая часть)' }
-    & (Join-Path $sys 'Dism.exe') /Online /Cleanup-Image /RestoreHealth /NoRestart 2>&1 | Out-Null
+    Invoke-PckitNative { & (Join-Path $sys 'Dism.exe') /Online /Cleanup-Image /RestoreHealth /NoRestart } | Out-Null
     $dism = $LASTEXITCODE
 
     if ($OnStep) { & $OnStep 'SFC: проверяю системные файлы' }
@@ -38,7 +38,7 @@ function Invoke-PckitRepairNetwork {
     )
     $out = New-Object System.Collections.ArrayList
     foreach ($s in $steps) {
-        & cmd.exe /c $s.Cmd 2>&1 | Out-Null
+        Invoke-PckitNative { & cmd.exe /c $s.Cmd } | Out-Null
         [void]$out.Add([pscustomobject]@{ Text = $s.Text; Ok = ($LASTEXITCODE -eq 0) })
     }
     return $out.ToArray()
@@ -157,7 +157,7 @@ function Set-PckitDns {
             [void]$done.Add([pscustomobject]@{ Alias = 'DNS-over-HTTPS'; Ok = $false; Message = $_.Exception.Message })
         }
     }
-    & ipconfig.exe /flushdns 2>&1 | Out-Null
+    Invoke-PckitNative { & ipconfig.exe /flushdns } | Out-Null
     return $done.ToArray()
 }
 
@@ -234,7 +234,7 @@ function Remove-PckitBloatApp {
         if ($Id -eq 'ONEDRIVE') {
             $od = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe' -ErrorAction Stop
             Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            & cmd.exe /c ([string]$od.UninstallString) 2>&1 | Out-Null
+            Invoke-PckitNative { & cmd.exe /c ([string]$od.UninstallString) } | Out-Null
             return [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Message = $(if ($LASTEXITCODE -eq 0) { '' } else { 'код {0}' -f $LASTEXITCODE }) }
         }
         if ($Id -notmatch '^APPX\|(.+)$') { throw 'неизвестное приложение' }
@@ -290,6 +290,6 @@ function Get-PckitBiosInfo {
 function Restart-PckitToFirmware {
     # перезагрузка сразу в настройки UEFI; на старых платах (Legacy BIOS) так нельзя
     if ([string]$env:firmware_type -ne 'UEFI') { throw 'Этот ПК загружается в режиме Legacy BIOS — Windows не умеет перезагрузить его сразу в настройки. Перезагрузите ПК и нажимайте Del или F2 при старте.' }
-    & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /r /fw /t 5 /c 'Nolagi: перезагрузка в настройки BIOS' 2>&1 | Out-Null
+    Invoke-PckitNative { & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /r /fw /t 5 /c 'Nolagi: перезагрузка в настройки BIOS' } | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('shutdown вернул код {0}' -f $LASTEXITCODE) }
 }

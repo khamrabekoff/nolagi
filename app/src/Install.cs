@@ -13,6 +13,9 @@ namespace Pckit
 {
     public static class Install
     {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileEx(string from, string to, int flags);
+
         const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Nolagi";
 
         // Program Files: only administrators can write there, so nobody can swap the exe we run elevated
@@ -34,7 +37,7 @@ namespace Pckit
             try
             {
                 if (!SafeDir.Elevated) return false;                                                     // dev build (asInvoker)
-                if (Path.GetFileName(Self).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                if (App.Dev) return false;
                 if (args.Contains("/portable")) return false;
                 if (IsInstalledCopy) { Register(false); return false; }
 
@@ -74,7 +77,7 @@ namespace Pckit
                 try
                 {
                     if (!SafeDir.Elevated || IsInstalledCopy || !File.Exists(Exe)) return false;
-                    if (Path.GetFileName(Self).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                    if (App.Dev) return false;
                     return new Version(App.Version) > new Version(FileVersionInfo.GetVersionInfo(Exe).FileVersion);
                 }
                 catch { return false; }
@@ -108,6 +111,9 @@ namespace Pckit
                 k.SetValue("DisplayIcon", Exe + ",0");
                 k.SetValue("InstallLocation", Dir);
                 k.SetValue("UninstallString", "\"" + Exe + "\" /uninstall");
+                k.SetValue("QuietUninstallString", "\"" + Exe + "\" /uninstall /quiet");
+                k.SetValue("URLInfoAbout", Links.Site);
+                k.SetValue("HelpLink", Links.GitHub + "/issues");
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 try { k.SetValue("EstimatedSize", (int)(new FileInfo(Exe).Length / 1024), RegistryValueKind.DWord); } catch { }
@@ -134,9 +140,10 @@ namespace Pckit
         }
 
         /// «Удалить» from Windows settings runs Nolagi.exe /uninstall.
-        public static void Uninstall()
+        /// quiet — без вопросов (QuietUninstallString): так удаляют программы winget и администраторы.
+        public static void Uninstall(bool quiet)
         {
-            var answer = MessageBox.Show(
+            var answer = quiet ? MessageBoxResult.Yes : MessageBox.Show(
                 "Удалить Nolagi с компьютера?\n\n" +
                 "Настройки Windows, которые вы применили, останутся. Чтобы вернуть всё как было, нажмите «Нет», " +
                 "откройте Nolagi → «Откат» → «Вернуть всё», а потом удалите программу.\n\n" +
@@ -150,25 +157,25 @@ namespace Pckit
             // scripts unpacked from the exe; the undo journal lives in %ProgramData%\pckit and is kept
             try
             {
-                string scripts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nolagi");
+                string scripts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), App.DataName);
                 if (Directory.Exists(scripts)) Directory.Delete(scripts, true);
             }
             catch { }
 
-            // the running exe can't delete itself: a hidden PowerShell waits for us to exit, then removes the folder
-            int pid = Process.GetCurrentProcess().Id;
+            // the running exe can't delete itself, but it can be moved: the folder goes away now, the file — at the next restart
             string dir = Path.GetDirectoryName(Self);
             if (string.Equals(Path.GetFullPath(dir), Path.GetFullPath(Dir), StringComparison.OrdinalIgnoreCase))
             {
-                string script =
-                    "while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\n" +
-                    "Remove-Item -LiteralPath '" + Dir.Replace("'", "''") + "' -Recurse -Force -ErrorAction SilentlyContinue\n";
-                string enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-                Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + enc)
-                { CreateNoWindow = true, UseShellExecute = false });
+                try
+                {
+                    string gone = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", "nolagi-removed-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+                    File.Move(Self, gone);
+                    MoveFileEx(gone, null, 4);          // MOVEFILE_DELAY_UNTIL_REBOOT
+                    Directory.Delete(Dir, true);
+                }
+                catch { MoveFileEx(Exe, null, 4); MoveFileEx(Dir, null, 4); }
             }
-            MessageBox.Show("Nolagi удалён.", "Удаление Nolagi", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (!quiet) MessageBox.Show("Nolagi удалён.", "Удаление Nolagi", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

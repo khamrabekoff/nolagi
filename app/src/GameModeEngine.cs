@@ -149,7 +149,7 @@ namespace Pckit
 
         // ---- если Nolagi упадёт или его закроют через диспетчер задач посреди игры, при следующем запуске всё вернётся
 
-        static string PendingPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi", "gamemode-pending.json"); } }
+        static string PendingPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "gamemode-pending.json"); } }
         int savedLowered = -1;
 
         void SavePending()

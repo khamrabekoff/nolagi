@@ -15,7 +15,7 @@ function Get-PckitRestorePoints {
 
 function New-PckitRestorePoint {
     param(
-        [string]$Description = 'pckit by odilbek',
+        [string]$Description = 'Nolagi: перед изменением настроек',
         [switch]$Run
     )
 

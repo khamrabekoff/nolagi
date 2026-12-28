@@ -144,7 +144,7 @@ namespace Pckit
         int gpuTick;
         MonSample gpuLast;
 
-        static string RunsPath { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi", "fps-runs.json"); } }
+        static string RunsPath { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "fps-runs.json"); } }
 
         bool hotkeysOn;
         string hotkeyProblem;   // какие сочетания заняты другой программой
@@ -478,8 +478,8 @@ namespace Pckit
                         curSection = UndoFilter;
                         search.Text = "";
                         ApplyFilter();
-                        if (ReviewChanges(candidates, true))
-                            await RunWithOverlay("Откатываю настройки", "undo", candidates.Select(i => i.Id).ToList());
+                        var chosen = ReviewChanges(candidates, true);
+                        if (chosen != null) await RunWithOverlay("Откатываю настройки", "undo", chosen.Select(i => i.Id).ToList());
                     };
                     c.Children.Add(review);
                 }
@@ -588,6 +588,7 @@ namespace Pckit
         void AddAnyHistory(StackPanel sp)
         {
             var runs = LoadRuns();
+            if (!historyUnavailable && (tracker == null || !tracker.Recording)) sp.Children.Add(OneSettingTrialCard(runs));
             if (runs.Count > 0)
             {
                 sp.Children.Add(AnalysisCard(runs));

@@ -109,7 +109,7 @@ function Test-PckitVerifyCs2Cfg {
     $cur = Get-PckitCfgBlockLines -Text ([IO.File]::ReadAllText($file))
     $want = @($Verify.lines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
     $ok = [bool]($cur -and (-not $want.Count -or (($cur -join "`n") -ceq ($want -join "`n"))))
-    $detail = if ($ok) { 'блок pckit совпадает' } elseif ($cur) { 'блок pckit содержит другие команды' } else { 'блока pckit нет' }
+    $detail = if ($ok) { 'блок Nolagi совпадает' } elseif ($cur) { 'в autoexec.cfg другая версия блока Nolagi' } else { 'в autoexec.cfg нет блока Nolagi' }
     return [pscustomobject]@{ Ok = $ok; Partial = [bool]($cur -and -not $ok); Detail = $detail; NotApplicable = $false }
 }
 
@@ -306,8 +306,8 @@ function Add-PckitCs2Tracked {
 function Get-PckitCs2EntryTitle {
     param($Entry)
     if ([string]$Entry.kind -eq 'launch') { return ('параметры запуска CS2: убрать {0}' -f ((@($Entry.added)) -join ' ')) }
-    if ([string]$Entry.game -eq 'dota') { return 'autoexec.cfg Dota 2: убрать блок pckit' }
-    return 'autoexec.cfg: убрать блок pckit'
+    if ([string]$Entry.game -eq 'dota') { return 'autoexec.cfg Dota 2: убрать блок Nolagi' }
+    return 'autoexec.cfg: убрать блок Nolagi'
 }
 
 # убрать из строки параметров запуска то, что добавлял pckit

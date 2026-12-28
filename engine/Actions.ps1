@@ -3,7 +3,8 @@
 
 $script:PckitPerformancePowerPlans = @(
     'e9a42b02-d5df-448d-aa00-03f14749eb61', # Ultimate Performance
-    '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'  # High Performance
+    '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', # High Performance
+    '6e6f6c61-6769-4e6f-8c61-676970657266'  # копия Ultimate, которую создаёт Nolagi, если первых двух на ПК нет
 )
 
 function Get-PckitActions {
@@ -53,7 +54,7 @@ function Test-PckitRegMatch {
 }
 
 function Get-PckitActivePowerPlan {
-    $out = & powercfg /getactivescheme 2>$null
+    $out = Invoke-PckitNative { & powercfg /getactivescheme }
     if ($LASTEXITCODE -eq 0 -and ($out -join "`n") -match '\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b') { return $matches[1] }
     return $null
 }
@@ -109,7 +110,7 @@ function Get-PckitPowerValueFromQuery {
 function Get-PckitPowerSetting {
     param([string]$Scheme, [string]$Subgroup, [string]$Setting)
     if (-not $Scheme) { return $null }
-    $out = & powercfg /query $Scheme $Subgroup $Setting 2>$null
+    $out = Invoke-PckitNative { & powercfg /query $Scheme $Subgroup $Setting }
     if ($LASTEXITCODE -ne 0) { return $null }
     return (Get-PckitPowerValueFromQuery -Text $out)
 }
@@ -200,11 +201,32 @@ function Get-PckitTaskByPath {
     } catch { return $null }
 }
 
+# драйвер UCPD (User Choice Protection): Windows 11 не даёт программам менять виджеты и приложения по умолчанию, даже администратору
+function Test-PckitUcpd {
+    if ($null -eq $script:PckitUcpdRunning) {
+        $script:PckitUcpdRunning = $false
+        try { $script:PckitUcpdRunning = [string](Get-Service -Name 'UCPD' -ErrorAction Stop).Status -eq 'Running' } catch { }
+    }
+    return $script:PckitUcpdRunning
+}
+
+# настройку на этом ПК может поменять только сам пользователь: { Done, Text, Uri } или $null
+function Get-PckitActionManual {
+    param($Action)
+    if (-not $Action.manual -or -not (Test-PckitUcpd)) { return $null }
+    $d = $Action.manual.doneIf
+    $done = [bool]($d -and (Test-PckitRegMatch -State (Get-PckitRegState -Path ([string]$d.path) -Name ([string]$d.name)) -Expected $d.value -Kind ''))
+    return [pscustomobject]@{ Done = $done; Text = [string]$Action.manual.text; Uri = [string]$Action.manual.uri }
+}
+
 # «Попытка выполнить несанкционированную операцию» ничего не говорит человеку: объясняем, что случилось
 function Format-PckitRegError {
     param($Err, [string]$Path)
     $ex = $Err.Exception
     if ($ex -is [System.UnauthorizedAccessException] -or $ex -is [System.Security.SecurityException]) {
+        if ($Path -match '\\Policies\\Microsoft\\Dsh' -and (Test-PckitUcpd)) {
+            return 'Windows 11 сама защищает этот параметр от программ. Измените вручную: Параметры → Персонализация → Панель задач → «Виджеты».'
+        }
         return ('раздел реестра {0} закрыт от изменений — скорее всего, его права поменяла другая программа-«оптимизатор». Nolagi такие разделы не взламывает.' -f $Path)
     }
     return $ex.Message
@@ -344,7 +366,8 @@ function Test-PckitActionState {
                 $ok = $active -in $script:PckitPerformancePowerPlans
                 $detail = if ($active -eq $script:PckitPerformancePowerPlans[0]) { 'Максимальная производительность' }
                 elseif ($active -eq $script:PckitPerformancePowerPlans[1]) { 'Высокая производительность' }
-                elseif ($active) { 'другая схема: ' + $active }
+                elseif ($active -eq $script:PckitPerformancePowerPlans[2]) { 'Максимальная производительность (копия Nolagi)' }
+                elseif ($active) { 'включена другая схема питания' }
                 else { 'активная схема не определена' }
             }
             'service' {
@@ -473,7 +496,7 @@ function Invoke-PckitStepService {
             if ($Journal) {
                 Add-PckitCommandTracked -Journal $Journal -Undo ('sc config "{0}" start= {1}' -f $name, $info.Mode) -Note ('служба {0}' -f $name)
             }
-            & sc.exe config $name start= $target 2>&1 | Out-Null
+            Invoke-PckitNative { & sc.exe config $name start= $target } | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 return [pscustomobject]@{ Status = 'fail'; Message = ('sc код {0}' -f $LASTEXITCODE); Failed = 1 }
             }
@@ -528,11 +551,11 @@ function Invoke-PckitStepPowercfg {
             $undo = 'powercfg /setacvalueindex {0} {1} {2} {3} && powercfg /setdcvalueindex {0} {1} {2} {4} && powercfg /setactive scheme_current' -f $scheme, $sub, $set, $prev.Ac, $prev.Dc
             Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note 'настройка схемы питания'
         }
-        & powercfg /setacvalueindex $scheme $sub $set $val 2>&1 | Out-Null
+        Invoke-PckitNative { & powercfg /setacvalueindex $scheme $sub $set $val } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
-        & powercfg /setdcvalueindex $scheme $sub $set $val 2>&1 | Out-Null
+        Invoke-PckitNative { & powercfg /setdcvalueindex $scheme $sub $set $val } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
-        & powercfg /setactive $scheme 2>&1 | Out-Null
+        Invoke-PckitNative { & powercfg /setactive $scheme } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
@@ -551,7 +574,7 @@ function Invoke-PckitStepHibernate {
         if ($Journal) {
             Add-PckitCommandTracked -Journal $Journal -Undo 'powercfg /hibernate on' -Note 'гибернация'
         }
-        & powercfg /hibernate off 2>&1 | Out-Null
+        Invoke-PckitNative { & powercfg /hibernate off } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
@@ -837,10 +860,18 @@ function Invoke-PckitAction {
                             if ($Journal) {
                                 Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0}' -f $prev) -Note 'схема электропитания'
                             }
-                            $ultimate, $high = $script:PckitPerformancePowerPlans
-                            & powercfg /setactive $ultimate 2>$null | Out-Null
-                            if ($LASTEXITCODE -ne 0) { & powercfg /setactive $high 2>$null | Out-Null }
-                            if ($LASTEXITCODE -ne 0) { throw ('powercfg код {0}' -f $LASTEXITCODE) }
+                            $ultimate, $high, $own = $script:PckitPerformancePowerPlans
+                            Invoke-PckitNative { & powercfg /setactive $ultimate } | Out-Null
+                            if ($LASTEXITCODE -ne 0) { Invoke-PckitNative { & powercfg /setactive $high } | Out-Null }
+                            if ($LASTEXITCODE -ne 0) {
+                                # на части ПК Windows прячет обе схемы: создаём свою копию; откат вернёт прежнюю и удалит копию
+                                if ($Journal) {
+                                    Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0} && (powercfg /delete {1} & exit /b 0)' -f $prev, $own) -Note 'схема электропитания Nolagi'
+                                }
+                                Invoke-PckitNative { & powercfg /duplicatescheme $ultimate $own } | Out-Null
+                                Invoke-PckitNative { & powercfg /setactive $own } | Out-Null
+                            }
+                            if ($LASTEXITCODE -ne 0) { throw 'Windows не даёт включить схему высокой производительности на этом ПК (так бывает на ноутбуках с современным режимом сна)' }
                         }
                         $status = 'ok'
                     } catch {

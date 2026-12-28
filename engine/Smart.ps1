@@ -5,8 +5,9 @@
 #   "requires": { условия }                — без них действие не применяется вообще (например, только NVIDIA)
 #   "skipIf":   { условия }, "skipWhy": "" — подходит, но этому ПК не рекомендуем
 #   "boostIf":  { условия }, "boostWhy": "" — рекомендуем только при выполнении условий
+#   "recommend": true, "boostWhy": ""       — базовая настройка: рекомендуем всем, кому подходит (низкий риск, польза видна без замеров)
 # Условия: gpu ("nvidia"/"amd"/"intel" или список), laptop, hybridGpu, multiGpu, ssd, cs2, dota, hags (true/false),
-#          ramGbMin, ramGbMax, cpuCoresMax (числа). Все условия в объекте должны выполниться.
+#          defaultPlan (включена «Сбалансированная» или «Экономия энергии»), ramGbMin, ramGbMax, cpuCoresMax (числа). Все условия в объекте должны выполниться.
 
 function Test-PckitHwCondition {
     param($Cond, $Hw)
@@ -22,6 +23,11 @@ function Test-PckitHwCondition {
             'cs2'         { if ([bool]$Hw.Cs2Path -ne [bool]$v) { return $false } }
             'dota'        { if ([bool]$Hw.DotaPath -ne [bool]$v) { return $false } }
             'hags'        { if ($null -eq $Hw.Hags -or [bool]$Hw.Hags -ne [bool]$v) { return $false } }
+            'defaultPlan' {
+                # схему могли сменить минуту назад, а портрет железа берётся из кэша — спрашиваем Windows
+                $plan = if ($Hw.PSObject.Properties['PowerPlan']) { [string]$Hw.PowerPlan } else { [string](Get-PckitActivePowerPlan) }
+                if ([bool]($plan -in '381b4222-f694-41f0-9685-ff5bb260df2e', 'a1841308-3541-4fab-bc81-f71556f20b4a') -ne [bool]$v) { return $false }
+            }
             'ramGbMin'    { if ([double]$Hw.RamGb -lt [double]$v) { return $false } }
             'ramGbMax'    { if ([double]$Hw.RamGb -le 0 -or [double]$Hw.RamGb -gt [double]$v) { return $false } }
             'cpuCoresMax' { if ([int]$Hw.CpuCores -le 0 -or [int]$Hw.CpuCores -gt [int]$v) { return $false } }
@@ -74,7 +80,7 @@ function Get-PckitSmartAdvice {
     if ($Action.danger -or $Action.expert -or [string]$Action.risk -ne 'low') {
         return [pscustomobject]@{ Applicable = $true; Recommended = $false; Reason = 'требует ручного выбора' }
     }
-    $rec = [bool]($Action.boostIf -and (Test-PckitHwCondition -Cond $Action.boostIf -Hw $Hw))
+    $rec = [bool]($Action.recommend -or ($Action.boostIf -and (Test-PckitHwCondition -Cond $Action.boostIf -Hw $Hw)))
     $reason = if ($rec -and $Action.boostWhy) { [string]$Action.boostWhy } elseif ($rec) { 'подходит вашему ПК' } else { 'по желанию' }
     return [pscustomobject]@{ Applicable = $true; Recommended = $rec; Reason = $reason }
 }
@@ -256,7 +262,7 @@ function Get-PckitSmartFindings {
     if ($Hw.RamType -and $Hw.RamMhz -and $jedec.ContainsKey($Hw.RamType) -and $Hw.RamMhz -le $jedec[$Hw.RamType]) {
         [void]$f.Add((New-PckitFinding -Severity 'warn' -Title ('Память работает на {0} МГц — похоже, XMP/EXPO выключен' -f $Hw.RamMhz) `
                     -Detail ('Для {0} это базовая частота (норма без XMP). Большинство игровых планок умеют больше; в CS2 частота памяти напрямую влияет на 1% low.' -f $Hw.RamType) `
-                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). pckit сам BIOS не трогает.'))
+                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). Где это искать на вашей плате, подскажет вкладка «Проверка», раздел «BIOS».' -Link 'pckit:bios'))
     }
     if ($Hw.RamGb -and $Hw.RamGb -lt 16) {
         [void]$f.Add((New-PckitFinding -Severity 'info' -Title ('Памяти {0} ГБ' -f $Hw.RamGb) `
@@ -280,7 +286,7 @@ function Get-PckitSmartFindings {
         if (-not $pref.Exists -or (Get-PckitKvValue -Text ([string]$pref.Value) -Key 'GpuPreference') -ne '2') {
             [void]$f.Add((New-PckitFinding -Severity 'warn' -Title 'CS2 не закреплена за мощной видеокартой' `
                         -Detail 'У вас две видеокарты; Windows может запустить игру на встроенной.' `
-                        -FixAction 'gpu.cs2.highperf' -Hint 'Включается во разделе «Настройки» → «CS2 всегда на мощной видеокарте».'))
+                        -FixAction 'gpu.cs2.highperf' -Hint 'Включается в разделе «Настройки» → «CS2 всегда на мощной видеокарте».'))
         }
     }
 

@@ -92,8 +92,8 @@ namespace Pckit
         {
             get
             {
-                if (!Elevated) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi"); // dev build only
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nolagi");
+                if (!Elevated) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName); // dev build only
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), App.DataName);
                 Directory.CreateDirectory(dir);
                 Lock(dir);
                 return dir;
@@ -173,6 +173,13 @@ namespace Pckit
         }
     }
 
+    /// Ошибка моста с машинным кодом: окно решает, что предложить пользователю.
+    public class BridgeException : Exception
+    {
+        public readonly string Code;
+        public BridgeException(string message, string code) : base(message) { Code = code ?? ""; }
+    }
+
     /// Runs one bridge.ps1 command in a hidden PowerShell and streams its JSON lines.
     public static class Bridge
     {
@@ -208,7 +215,7 @@ namespace Pckit
                     WorkingDirectory = Payload.Root
                 };
                 Dictionary<string, object> result = null;
-                string error = null;
+                string error = null, errorCode = "";
                 var err = new StringBuilder();
                 using (var p = Process.Start(psi))
                 {
@@ -224,16 +231,17 @@ namespace Pckit
                         if (m == null) continue;
                         string t = J.S(m, "t");
                         if (t == "result") result = m;
-                        else if (t == "error") error = J.S(m, "msg");
+                        else if (t == "error") { error = J.S(m, "msg"); errorCode = J.S(m, "code"); }
                         else if (onMsg != null) onMsg(m);
                     }
                     p.WaitForExit();
                 }
-                if (error != null) throw new Exception(error);
+                if (error != null) { Log.Write("bridge", error); throw new BridgeException(error, errorCode); }
                 if (result == null)
                 {
                     string e = err.ToString().Trim();
-                    throw new Exception(e.Length > 0 ? e : "движок не ответил");
+                    Log.Write("bridge", "нет результата. " + e);
+                    throw new Exception(e.Length > 0 ? e : "Проверка не ответила. Возможно, антивирус заблокировал PowerShell. Подробности — в журнале программы.");
                 }
                 return result;
             }
@@ -251,7 +259,23 @@ namespace Pckit
         public int OverlayCorner = 1;   // 0 слева сверху, 1 справа сверху, 2 слева снизу, 3 справа снизу
         public bool GameModeOn;
         public bool MemCleanOn;
-        public bool NotifyUpdates = true, Dark, Expert;
+        public bool NotifyUpdates = true, AutoUpdate = true, Expert;
+        public string ThemeMode = "system";   // system / light / dark
+        public bool Dark { get { return ThemeMode == "dark" || (ThemeMode == "system" && SystemDark); } }
+
+        public static bool SystemDark
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                        return k != null && Convert.ToInt32(k.GetValue("AppsUseLightTheme", 1)) == 0;
+                }
+                catch { return false; }
+            }
+        }
+
         public string NotifiedVersion = "";
         public List<Dictionary<string, object>> Changes = new List<Dictionary<string, object>>();
 
@@ -285,7 +309,7 @@ namespace Pckit
 
         static string FilePath
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nolagi", "client.json"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "client.json"); }
         }
 
         public static Settings Load()
@@ -300,7 +324,10 @@ namespace Pckit
                     s.OverlayOn = J.B(d, "overlay");
                     if (J.Get(d, "overlayCorner") != null) s.OverlayCorner = Math.Max(0, Math.Min(3, (int)J.N(d, "overlayCorner")));
                     s.Changes = J.A(d, "changes").Take(30).ToList();
-                    s.Dark = J.B(d, "dark");
+                    // до 2.1 была только галочка: у тех, кто уже пользуется программой, вид не меняем
+                    string theme = J.S(d, "theme");
+                    s.ThemeMode = theme == "light" || theme == "dark" || theme == "system" ? theme : J.B(d, "dark") ? "dark" : "light";
+                    s.AutoUpdate = J.Get(d, "autoUpdate") == null || J.B(d, "autoUpdate");
                     s.Expert = J.B(d, "expert");
                     s.NotifyUpdates = J.Get(d, "notifyUpdates") == null || J.B(d, "notifyUpdates");
                     s.NotifiedVersion = J.S(d, "notifiedVersion");
@@ -331,7 +358,7 @@ namespace Pckit
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
-                    { "changes", Changes }, { "dark", Dark }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
+                    { "changes", Changes }, { "dark", Dark }, { "theme", ThemeMode }, { "autoUpdate", AutoUpdate }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
                     { "gameMode", GameModeOn }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
                     { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
                 if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
@@ -445,6 +472,7 @@ namespace Pckit
         /// One request per operation (all failed items joined), so a bad run can't eat the server's rate limit.
         public static void Error(string where, string message)
         {
+            if (!string.IsNullOrEmpty(message)) Log.Write(where, message);
             if (Cfg == null || !Cfg.Consent || string.IsNullOrEmpty(Key) || string.IsNullOrEmpty(message)) return;
             string json = J.Write(new Dictionary<string, object> {
                 { "client_id", Cfg.Id }, { "version", App.Version }, { "where", where }, { "message", CleanError(message) } });
@@ -493,18 +521,50 @@ namespace Pckit
         }
     }
 
-    /// One-click update: download, check SHA-256, swap the exe after this process exits, start it again.
-    /// The file lives in the admin-only folder and its hash is checked again right before it is started.
+    /// Подпись обновлений. Закрытый ключ хранится у автора вне сервера и репозитория, поэтому даже взломанный сервер
+    /// не сможет раздать чужой exe: программа проверит подпись открытым ключом и откажется его ставить.
+    public static class UpdateSignature
+    {
+        public static string PublicKey = "<RSAKeyValue><Modulus>3ZTNGQn68CqeOceilAv3Fwo8G7AQk7Bw91NCPLZ60nnexp6cka3O3KgVJ/P+Ty8tcVxcCjRAytGIuDo2eDFv1CUizNjSRkipNM4UEVM57Uf1u9xncjB+HaiHAsh6L8FPQKFLfp5RGN104nh9EesopYL2TXtbD6sYV8SzHGlSymA68xfUzFZOVC/amMx3adGgtR3g234uQjO7Po1YUZ08F42IAvhbY8qK5PK1Q3UQKyUI0DaI/GGv5WioA6CAabvNRETbDqUqzDKCvOfmkQfaVgWAcY/g75PF6W9uUbt6XOstaJlmCMIreAssoQV+6KIM/akqMAtlh4oBj1Ao2Or0JV8WJHBJ2Npu6SY/QXZiodiwiyPFWK53EwX1Yd1lptCXYC9a08t0vEUAG0mSRmb98kkDbLbDkmyHNhAvRX5BYBxXrhDP1+AS6SE98gglDLHxNkQGYEF+X/tAPjqB97MLqlXLMJlcYfVOpSqgo2DK6tA46hS8icTycXa41O/VU9Ph</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+
+        /// Подписывается и номер версии: иначе старый подписанный файл можно было бы выдать за новую версию.
+        public static byte[] Payload(string version, string sha256)
+        {
+            return Encoding.UTF8.GetBytes("nolagi-update|" + (version ?? "").Trim() + "|" + (sha256 ?? "").Trim().ToLowerInvariant());
+        }
+
+        public static bool Valid(string version, string sha256, string signature)
+        {
+            if (string.IsNullOrEmpty(signature)) return false;
+            try
+            {
+                using (var rsa = new RSACryptoServiceProvider())
+                {
+                    rsa.PersistKeyInCsp = false;
+                    rsa.FromXmlString(PublicKey);
+                    return rsa.VerifyData(Payload(version, sha256), "SHA256", Convert.FromBase64String(signature));
+                }
+            }
+            catch { return false; }
+        }
+    }
+
+    /// Обновление: скачать, проверить подпись и SHA-256, поменять exe местами (без PowerShell и сторонних скриптов).
+    /// Файл лежит в папке, куда пишут только администраторы, и хеш проверяется ещё раз прямо перед заменой.
     public static class Updater
     {
-        public static Task<string> Download(string url, string sha256, Action<int> progress)
+        public static Task<string> Download(Dictionary<string, object> release, Action<int> progress)
         {
-            if (url != null && url.StartsWith("/download/", StringComparison.Ordinal)) url = Telemetry.Base + url;   // относительная ссылка
-            if (url == null || !(url.StartsWith(Telemetry.Base + "/download/", StringComparison.OrdinalIgnoreCase) ||
-                                 url.StartsWith(Telemetry.OldBase + "/download/", StringComparison.OrdinalIgnoreCase)))
+            string url = J.S(release, "url"), sha256 = J.S(release, "sha256"), version = J.S(release, "version");
+            if (url.StartsWith("/download/", StringComparison.Ordinal)) url = Telemetry.Base + url;   // относительная ссылка
+            if (!(url.StartsWith(Telemetry.Base + "/download/", StringComparison.OrdinalIgnoreCase) ||
+                  url.StartsWith(Telemetry.OldBase + "/download/", StringComparison.OrdinalIgnoreCase)))
                 throw new Exception("адрес обновления не с сервера Nolagi");
+            if (!UpdateSignature.Valid(version, sha256, J.S(release, "sig")))
+                throw new Exception("у обновления нет подписи автора. Скачайте новую версию с сайта nolagiapp.com");
             string dir = Path.Combine(SafeDir.Base, "update");
             Directory.CreateDirectory(dir);
+            foreach (var stale in Directory.GetFiles(dir, "Nolagi-update-*.exe")) { try { File.Delete(stale); } catch { } }
             string tmp = Path.Combine(dir, "Nolagi-update-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
             var tcs = new TaskCompletionSource<string>();
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -517,8 +577,7 @@ namespace Pckit
                 if (e.Error != null) { tcs.SetException(e.Error); return; }
                 try
                 {
-                    string got = Hash.Sha256File(tmp);
-                    if (!string.Equals(got, (sha256 ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                    if (!SameHash(tmp, sha256))
                     {
                         try { File.Delete(tmp); } catch { }
                         tcs.SetException(new Exception("файл обновления повреждён (контрольная сумма не совпала)"));
@@ -532,23 +591,44 @@ namespace Pckit
             return tcs.Task;
         }
 
-        // PowerShell via -EncodedCommand (UTF-16): any path works (Cyrillic, spaces, %, quotes); no script file on disk
-        public static void InstallAndRestart(string newExe, string sha256)
+        static bool SameHash(string file, string sha256)
         {
-            string exe = Process.GetCurrentProcess().MainModule.FileName;
-            int pid = Process.GetCurrentProcess().Id;
-            Func<string, string> q = s => "'" + s.Replace("'", "''") + "'";
-            string script =
-                "$ErrorActionPreference='Stop'\n" +
-                "while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }\n" +
-                "$new=" + q(newExe) + "; $exe=" + q(exe) + "\n" +
-                "if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne " + q(sha256.Trim().ToUpperInvariant()) + ") { Remove-Item -LiteralPath $new -Force; Start-Process -FilePath $exe; exit 1 }\n" +
-                "try { Move-Item -LiteralPath $new -Destination $exe -Force } catch { Start-Sleep 2; Move-Item -LiteralPath $new -Destination $exe -Force }\n" +
-                "Start-Process -FilePath $exe\n";
-            string enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + enc)
-            { CreateNoWindow = true, UseShellExecute = false });
+            return string.Equals(Hash.Sha256File(file), (sha256 ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// Работающий exe нельзя перезаписать, но можно переименовать: старый уходит в *.old, на его место встаёт новый.
+        /// При любой ошибке прежний файл возвращается на место.
+        public static void SwapFiles(string exe, string newExe, string sha256)
+        {
+            string fresh = exe + ".new", old = exe + ".old";
+            File.Copy(newExe, fresh, true);
+            if (!SameHash(fresh, sha256)) { File.Delete(fresh); throw new Exception("файл обновления изменился после скачивания"); }
+            try { File.Delete(old); } catch { old = exe + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".old"; }
+            File.Move(exe, old);
+            try { File.Move(fresh, exe); }
+            catch { File.Move(old, exe); throw; }
+            try { File.Delete(newExe); } catch { }
+        }
+
+        static string Self { get { return Process.GetCurrentProcess().MainModule.FileName; } }
+
+        public static void Install(string newExe, string sha256, bool restart, bool toTray)
+        {
+            string exe = Self;
+            SwapFiles(exe, newExe, sha256);
+            // /updated: новая копия подождёт, пока эта закроется
+            if (restart) Process.Start(new ProcessStartInfo(exe, "/updated" + (toTray ? " /tray" : "")) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+        }
+
+        /// Прежняя версия после обновления больше не нужна.
+        public static void RemoveOld()
+        {
+            try
+            {
+                string exe = Self;
+                foreach (var f in Directory.GetFiles(Path.GetDirectoryName(exe), Path.GetFileName(exe) + "*.old")) { try { File.Delete(f); } catch { } }
+            }
+            catch { }
         }
     }
 

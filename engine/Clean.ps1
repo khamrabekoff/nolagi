@@ -464,7 +464,7 @@ function Invoke-PckitDismCleanup {
     $letter = $env:SystemDrive.Substring(0, 1)
     $before = (New-Object IO.DriveInfo $letter).AvailableFreeSpace
     $dism = Join-Path $env:SystemRoot 'System32\Dism.exe'
-    $out = & $dism /Online /Cleanup-Image /StartComponentCleanup 2>&1
+    $out = Invoke-PckitNative -WithErrors { & $dism /Online /Cleanup-Image /StartComponentCleanup }
     $code = $LASTEXITCODE
     $after = (New-Object IO.DriveInfo $letter).AvailableFreeSpace
     $freedMb = [math]::Max(0, [math]::Round(($after - $before) / 1MB, 1))
@@ -671,7 +671,7 @@ function Remove-PckitOldDrivers {
         $status = 'dry'; $msg = ''
         if ($Run) {
             $pnputil = Join-Path $env:SystemRoot 'System32\pnputil.exe'
-            $out = & $pnputil /delete-driver $o.Published 2>&1
+            $out = Invoke-PckitNative -WithErrors { & $pnputil /delete-driver $o.Published }
             if ($LASTEXITCODE -eq 0) { $status = 'ok'; $deleted++; $freed += $o.SizeMb }
             else { $status = 'skip'; $skipped++; $msg = (($out | Out-String).Trim() -split "`r?`n" | Select-Object -Last 1) }
         }

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 # pckit | тесты движка действий. Запуск: powershell -NoProfile -File tests\Actions.Tests.ps1
-# Реально пишет только в HKCU:\Software\pckit-test (удаляется в конце). Журнал — во временной папке.
+# Реально пишет только в HKCU:\Software\pckit-test-Actions (удаляется в конце). Журнал — во временной папке.
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -170,7 +170,7 @@ try {
         Assert-That 'ключ другого производителя не подходит' (-not @(Get-PckitDevRegTargets -Step @{ target = 'display'; vendor = 'AMD' }).Count)
     }
 
-    # ---------- реальная запись в HKCU:\Software\pckit-test ----------
+    # ---------- реальная запись в HKCU:\Software\pckit-test-Actions ----------
     New-Item -Path $testKey -Force | Out-Null
     New-ItemProperty -LiteralPath $testKey -Name 'Kv' -Value 'Foo=1;Bar=2;' -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $testKey -Name 'Bin' -Value ([byte[]](1, 2, 3)) -PropertyType Binary -Force | Out-Null

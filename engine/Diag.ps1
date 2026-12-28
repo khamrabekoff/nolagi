@@ -213,7 +213,7 @@ function Get-PckitDiagSystem {
         $d = Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1)) -ErrorAction Stop
         $s.sysDiskFreeGb = [math]::Round($d.Free / 1GB, 1)
     } catch { }
-    try { $s.powerPlan = Limit-PckitDiagText -Text ((& powercfg /getactivescheme 2>$null) -join ' ') -Max 120 } catch { }
+    try { $s.powerPlan = Limit-PckitDiagText -Text ((Invoke-PckitNative { & powercfg /getactivescheme }) -join ' ') -Max 120 } catch { }
     $hags = Get-PckitDiagReg 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode'
     $s.hags = $(if ($hags -eq 2) { 'on' } elseif ($hags -eq 1) { 'off' } else { 'default' })
     $s.mpoOff = ((Get-PckitDiagReg 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode') -eq 5)
