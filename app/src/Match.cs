@@ -50,13 +50,13 @@ namespace Pckit
         }
 
         /// После проверки при запуске: что изменилось с прошлого раза и было ли между ними обновление Windows.
-        void StartGuard()
+        void StartGuard(bool quiet)
         {
             string build = WindowsBuild();
             driftAfterUpdate = cfg.LastBuild.Length > 0 && build.Length > 0 && build != cfg.LastBuild;
             if (build.Length > 0 && build != cfg.LastBuild) { cfg.LastBuild = build; cfg.Save(); }
             UpdateGuard();
-            if (drifted.Count > 0) Balloon((driftAfterUpdate ? "После обновления Windows сбились настройки: " : "Сбились ваши настройки: ") + drifted.Count,
+            if (drifted.Count > 0 && !quiet) Balloon((driftAfterUpdate ? "После обновления Windows сбились настройки: " : "Сбились ваши настройки: ") + drifted.Count,
                 "Нажмите, чтобы посмотреть и вернуть.", () => navPc.IsChecked = true);
         }
 
@@ -157,11 +157,11 @@ namespace Pckit
             else if (navPc != null && navPc.IsChecked == true && !Busy) ShowMyPc();
         }
 
-        void Balloon(string title, string text, Action click)
+        bool Balloon(string title, string text, Action click)
         {
-            if (tray == null || (IsVisible && WindowState != WindowState.Minimized && IsActive)) return;
+            if (tray == null || (IsVisible && WindowState != WindowState.Minimized && IsActive)) return false;
             balloonAction = click;
-            try { tray.ShowBalloonTip(10000, title, text, System.Windows.Forms.ToolTipIcon.Info); } catch { }
+            try { tray.ShowBalloonTip(10000, title, text, System.Windows.Forms.ToolTipIcon.Info); return true; } catch { return false; }
         }
 
         void ShowMatch()

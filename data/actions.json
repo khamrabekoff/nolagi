@@ -1469,8 +1469,7 @@
     "steps": [
       { "type": "reg", "path": "HKCU:\\Control Panel\\Desktop", "name": "MenuShowDelay", "value": "100", "valueType": "String" },
       { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "DisallowShaking", "value": 1, "valueType": "DWord" },
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_NotifyNewApps", "value": 0, "valueType": "DWord" },
-      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "EnableBalloonTips", "value": 0, "valueType": "DWord" }
+      { "type": "reg", "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_NotifyNewApps", "value": 0, "valueType": "DWord" }
     ]
   },
   {

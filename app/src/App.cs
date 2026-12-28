@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.2.0";
+        public const string Version = "2.2.1";
 
         /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
         public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -261,8 +261,10 @@ namespace Pckit
             InitFpsAny();
             InitGameMode();
             InitMatch();
-            StartGuard();
-            if (navPc.IsChecked == true && drifted.Count > 0) ShowMyPc();
+            tipsRepaired = J.B(res, "tipsFixed");
+            if (tipsRepaired) await Task.WhenAny(Task.Run(() => TrayNotices.Refresh()), Task.Delay(3000));
+            StartGuard(AnnounceUpdate());   // два уведомления подряд не показываем: сбившиеся настройки видны на главной
+            if (navPc.IsChecked == true && (drifted.Count > 0 || cfg.NewsFrom != null)) ShowMyPc();
             if (!neverShown) { AskConsentOnce(); StartHomeCheck(); }   // при запуске в трей окно не показывается — спросим в следующий раз
             Telemetry.Send("start", null);
             await CheckUpdates();

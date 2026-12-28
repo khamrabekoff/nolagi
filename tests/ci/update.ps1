@@ -56,6 +56,19 @@ $server = Start-Job -ArgumentList $web, $base {
     }
 }
 
+# уведомление Windows на экране: ищем его окно. Сначала проверяем на своём, видны ли уведомления на этой машине вообще
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+function Find-Toast { param([string]$Text)
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+        if ($w.Current.ClassName -notmatch 'CoreWindow|Toast|Xaml|tooltips') { continue }
+        if ($w.Current.Name -like "*$Text*") { return $true }
+        foreach ($x in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($x.Current.Name -like "*$Text*") { return $true } }
+    }
+    return $false }
+$ni = New-Object Windows.Forms.NotifyIcon; $ni.Icon = [Drawing.SystemIcons]::Application; $ni.Visible = $true; $ni.ShowBalloonTip(5000, 'Проверка видимости', 'Проверка', 'Info')
+$toasts = $false; for ($i = 0; $i -lt 30 -and -not $toasts; $i++) { [Windows.Forms.Application]::DoEvents(); $toasts = Find-Toast 'Проверка видимости'; Start-Sleep -Milliseconds 300 }
+$ni.Dispose(); Write-Host "Уведомления на этой машине видны: $toasts"
+
 $inst = Join-Path $env:ProgramFiles 'Nolagi\Nolagi.exe'
 $cfg = Join-Path $env:LOCALAPPDATA 'Nolagi\client.json'
 function Stop-Nolagi { Get-Process Nolagi* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
@@ -88,6 +101,10 @@ try {
     Check 'новая версия работает' ($run.Count -eq 1 -and $run[0].Id -ne $p0.Id) "процессов: $($run.Count)"
     Check 'старый файл убран' (Wait-For { -not (Get-ChildItem (Split-Path $inst) -Filter '*.old') } 30)
     Check 'версия в списке программ' (Wait-For { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Nolagi').DisplayVersion -eq '9.9.9' } 30)
+
+    $c = $null
+    if ($toasts) { Check 'уведомление Windows «Nolagi обновилась»' (Wait-For { Find-Toast 'Nolagi обновилась до 9.9.9' } 60) }
+    Check 'после обновления есть что показать' (Wait-For { try { $script:c = Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }; $script:c.lastVersion -eq '9.9.9' -and $null -ne $script:c.newsFrom } 60) "$($script:c.lastVersion) / $($script:c.newsFrom)"
 
     Write-Host '===== открытое окно: ставится при закрытии'
     Reset-Install

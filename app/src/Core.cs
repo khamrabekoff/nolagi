@@ -259,6 +259,8 @@ namespace Pckit
         public int OverlayCorner = 1;   // 0 слева сверху, 1 справа сверху, 2 слева снизу, 3 справа снизу
         public bool GameModeOn, MatchOn;
         public List<string> Watched = new List<string>();   // настройки, включённые через Nolagi: за ними следит «Сторож»
+        public string LastVersion = "", NewsFrom;             // версия при прошлом запуске; с какой версии ещё не показано «Что нового» (null — всё показано)
+        public bool NoticeAgain;                             // уведомления Windows включили только что: повторить «обновилась» при следующем запуске
         public string LastBuild = "";                       // сборка Windows при прошлом запуске
         public bool MemCleanOn;
         public bool NotifyUpdates = true, AutoUpdate = true, Expert;
@@ -314,6 +316,12 @@ namespace Pckit
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, "client.json"); }
         }
 
+        /// До 2.2.1 версия не записывалась. Узнаём её по ключам, которые появились в 2.1.0 и 2.2.0; всё, что старше, считаем за 2.0.1.
+        public static string VersionBefore(Dictionary<string, object> d)
+        {
+            return J.Get(d, "matchReport") != null ? "2.2.0" : J.Get(d, "autoUpdate") != null ? "2.1.0" : "2.0.1";
+        }
+
         public static Settings Load()
         {
             var s = new Settings();
@@ -336,6 +344,9 @@ namespace Pckit
                     s.GameModeOn = J.B(d, "gameMode");
                     s.MatchOn = J.B(d, "matchReport");
                     s.LastBuild = J.S(d, "lastBuild");
+                    s.LastVersion = J.Get(d, "lastVersion") == null ? VersionBefore(d) : J.S(d, "lastVersion");
+                    s.NoticeAgain = J.B(d, "noticeAgain");
+                    s.NewsFrom = J.Get(d, "newsFrom") as string;
                     var watched = J.Get(d, "watched") as object[];
                     if (watched != null) s.Watched = watched.OfType<string>().Distinct().ToList();
                     if (J.Get(d, "memClean") != null) s.MemCleanOn = J.B(d, "memClean");
@@ -365,7 +376,7 @@ namespace Pckit
                 temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
                     { "changes", Changes }, { "dark", Dark }, { "theme", ThemeMode }, { "autoUpdate", AutoUpdate }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
-                    { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
+                    { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "lastVersion", LastVersion }, { "newsFrom", NewsFrom }, { "noticeAgain", NoticeAgain }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
                     { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
                 if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
                 else File.Move(temp, FilePath);

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace Pckit
@@ -136,6 +137,7 @@ namespace Pckit
             // ---- запуск
             var run = new StackPanel();
             var auto = new CheckBox { Style = St("Chk"), Margin = new Thickness(0, 12, 0, 0), IsEnabled = false, IsChecked = autoCache };
+            prefsAuto = auto;
             Named(auto, "Запускать Nolagi вместе с Windows");
             var autoBody = new StackPanel { MaxWidth = 700 };
             autoBody.Children.Add(T("Запускать Nolagi вместе с Windows"));
@@ -161,7 +163,7 @@ namespace Pckit
             var upd = new StackPanel();
             upd.Children.Add(PrefCheck("Обновлять Nolagi автоматически", "Новая версия скачивается заранее и ставится, когда вы закрываете программу. Подпись автора проверяется перед установкой.",
                 cfg.AutoUpdate, on => { cfg.AutoUpdate = on; if (cfg.Save()) return true; cfg.AutoUpdate = !on; return false; }));
-            upd.Children.Add(PrefCheck("Уведомлять о новой версии", "Одно уведомление на версию, если Nolagi свёрнут в трей.",
+            upd.Children.Add(PrefCheck("Уведомлять об обновлениях", "Уведомление Windows, если Nolagi свёрнут в трей: вышла новая версия или программа обновилась сама.",
                 cfg.NotifyUpdates, on => { cfg.NotifyUpdates = on; if (cfg.Save()) return true; cfg.NotifyUpdates = !on; return false; }));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
             var check = Btn("Проверить обновления");
@@ -200,6 +202,7 @@ namespace Pckit
             var links = new WrapPanel();
             Action<string, Action> link = (text, act) => { var b = Btn(text, "Link"); b.Margin = new Thickness(0, 0, 22, 4); b.Click += (s, e) => act(); links.Children.Add(b); };
             link("Сайт", () => Links.Open(Links.Site));
+            link("Что нового", ShowWhatsNew);
             link("Исходный код", () => Links.Open(Links.GitHub));
             link("Что отправляет программа", () => Links.Open(Links.Privacy));
             link("Журнал программы", () => Links.OpenFolder(Log.Folder));
@@ -258,7 +261,14 @@ namespace Pckit
             var nick = Named(new TextBox { Style = St("Search"), MaxLength = 32, Margin = new Thickness(0, 4, 0, 0), Width = 260, HorizontalAlignment = HorizontalAlignment.Left }, "Ваш ник");
             nickBox.Children.Add(nick);
             sp.Children.Add(nickBox);
-            agree.Click += (s, e) => nickBox.Visibility = agree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            agree.Click += (s, e) =>
+            {
+                nickBox.Visibility = agree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                if (agree.IsChecked == true) Dispatcher.BeginInvoke(new Action(() => nickBox.BringIntoView()), DispatcherPriority.Loaded);
+            };
+
+            CheckBox start = Autostart.Available ? AutostartCheck(false) : null;
+            if (start != null) { start.Margin = new Thickness(0, 16, 0, 0); ((FrameworkElement)start.Content).Width = 440; sp.Children.Add(start); }
 
             var legal = T("Обновления скачиваются с сервера Nolagi и ставятся сами, это можно выключить. Сервер анонимно считает число запусков за день. Программа бесплатная и предоставляется «как есть»: вы пользуетесь ею на свой риск.", 12.5, "Mut");
             legal.Margin = new Thickness(0, 18, 0, 0);
@@ -266,12 +276,18 @@ namespace Pckit
             bool confirmed = false;
             var ok = Btn("Начать", "Primary"); ok.MinWidth = 140; ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 20, 0, 0); ok.IsDefault = true;
             ok.Click += (s, e) => { confirmed = true; dlg.Close(); };
-            sp.Children.Add(ok);
-            dlg.Content = sp;
+            // на маленьком экране прокручивается текст, а кнопка всегда на виду
+            var frame = new DockPanel { Margin = sp.Margin };
+            sp.Margin = new Thickness(0);
+            DockPanel.SetDock(ok, Dock.Bottom);
+            frame.Children.Add(ok);
+            frame.Children.Add(new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+            dlg.Content = frame;
             dlg.ShowDialog();
             cfg.Nick = confirmed && agree.IsChecked == true ? (nick.Text ?? "").Trim() : "";
             cfg.Asked = true;
             SaveConsent(confirmed && agree.IsChecked == true);
+            if (confirmed && start != null && start.IsChecked == true) EnableAutostart();
         }
     }
 }

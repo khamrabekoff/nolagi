@@ -202,6 +202,33 @@ function Get-PckitTaskByPath {
 }
 
 # драйвер UCPD (User Choice Protection): Windows 11 не даёт программам менять виджеты и приложения по умолчанию, даже администратору
+# 2.2.1: «Быстрее меню и проводник» заодно выключала уведомления всех программ из трея (EnableBalloonTips = 0), и в описании об этом
+# не говорилось. Шаг убран; у тех, кто настройку включил, возвращаем именно это значение по записи в журнале. Остальное не трогаем.
+function Repair-PckitBalloonTips {
+    $j = Read-PckitJournal
+    $mine = @($j.registry | Where-Object { $_ -and [string]$_.act -eq 'explorer.snappy' -and [string]$_.name -eq 'EnableBalloonTips' })
+    if (-not $mine.Count) { return $false }
+    $first = $mine[0]
+    # журнал общий для всех пользователей ПК, а значение у каждого своё: отмечаем, кому уже вернули, и записи не удаляем
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (([string]$first.tipsFor -split ';') -contains $me) { return $false }
+    $path = [string]$first.path
+    # у этого пользователя настройку не включали — его уведомления не наше дело
+    $now = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+    if (-not $now -or ($now.DisallowShaking -ne 1 -and $now.Start_NotifyNewApps -ne 0)) { return $false }
+    $fixed = $false
+    # меняем, только если там всё ещё наш ноль; первая запись хранит то, что было до Nolagi
+    if ((Test-PckitRegValue -Path $path -Name 'EnableBalloonTips') -and [int](Get-ItemProperty -LiteralPath $path).EnableBalloonTips -eq 0) {
+        if (-not $first.existed) { Remove-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips'; $fixed = $true }
+        elseif ([int]$first.value -ne 0) { Set-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips' -Value ([int]$first.value) -Type 'DWord'; $fixed = $true }
+    }
+    # повторные включения записали как «было» уже наш ноль: откат последней партии не должен его вернуть
+    foreach ($e in $mine) { $e.existed = $first.existed; $e.type = $first.type; $e.value = $first.value }
+    $first | Add-Member -NotePropertyName tipsFor -NotePropertyValue ((@([string]$first.tipsFor -split ';') + $me | Where-Object { $_ }) -join ';') -Force
+    [void](Save-PckitJournal -Journal $j)
+    return $fixed
+}
+
 function Test-PckitUcpd {
     if ($null -eq $script:PckitUcpdRunning) {
         $script:PckitUcpdRunning = $false

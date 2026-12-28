@@ -33,6 +33,10 @@ if ($secrets -and -not $Dev) { $key = ((Get-Content $secrets -Encoding UTF8 | Wh
 if (-not $key -and -not $Dev) { Write-Warning 'server key not found: statistics will be off in this build' }
 [IO.File]::WriteAllText($keyFile, $key)
 
+# «Что нового» внутри программы — тот же CHANGELOG.md
+$log = Join-Path $obj 'changelog.md'
+if (Test-Path (Join-Path $repo 'CHANGELOG.md')) { Copy-Item (Join-Path $repo 'CHANGELOG.md') $log } else { [IO.File]::WriteAllText($log, '') }
+
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $fw 'WPF'
 $refs = @(
@@ -47,7 +51,7 @@ $manifest = Join-Path $app 'app.manifest'
 if ($Dev) { $exe = Join-Path $app 'obj-dev\nolagi-dev.exe'; New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null; $manifest = Join-Path $app 'obj-dev\dev.manifest'; (Get-Content (Join-Path $app 'app.manifest') -Raw).Replace('requireAdministrator','asInvoker') | Set-Content $manifest -Encoding UTF8 }
 $args = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', "/out:$exe",
     "/win32manifest:$manifest",
-    "/resource:$zip,payload.zip", "/resource:$(Join-Path $app 'src\Theme.xaml'),Theme.xaml", "/resource:$keyFile,appkey.txt")
+    "/resource:$zip,payload.zip", "/resource:$(Join-Path $app 'src\Theme.xaml'),Theme.xaml", "/resource:$keyFile,appkey.txt", "/resource:$log,changelog.md")
 $icon = Join-Path $app 'nolagi.ico'
 if (Test-Path $icon) { $args += "/win32icon:$icon" }
 $args += ($refs | ForEach-Object { "/r:$_" })
