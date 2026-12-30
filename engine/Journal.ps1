@@ -79,7 +79,7 @@ function Read-PckitJournal {
     } catch [IO.FileNotFoundException] {
         return (New-PckitJournal)
     } catch {
-        throw ("Журнал отката недоступен. Закройте другие копии Nolagi и повторите попытку. Файл: {0}" -f $path)
+        throw ("История изменений недоступна. Закройте другие копии Nolagi и повторите попытку. Файл: {0}" -f $path)
     }
     try {
         if (-not $raw.TrimStart().StartsWith('{')) { throw 'not an object' }
@@ -95,7 +95,7 @@ function Read-PckitJournal {
         }
         if (-not $known) { throw 'no collections' }
     } catch {
-        throw ("Не удалось прочитать журнал отката. Исходный файл сохранён. Проверьте резервную копию: {0}" -f $path)
+        throw ("Не удалось прочитать историю изменений. Исходный файл сохранён. Проверьте резервную копию: {0}" -f $path)
     }
 
     $journal = New-PckitJournal
@@ -147,7 +147,7 @@ function Add-PckitJournalEntry {
         try { [void](Save-PckitJournal -Journal $Journal) }
         catch {
             $entries.RemoveAt($index)
-            throw ('Не удалось записать данные для отката: {0}' -f $_.Exception.Message)
+            throw ('Не удалось сохранить прежние значения: {0}' -f $_.Exception.Message)
         }
     }
     if ($Kind -ne 'registry') { $script:PckitUnverified = @($script:PckitUnverified) + [pscustomobject]@{ Kind = $Kind; Entry = $Entry } }

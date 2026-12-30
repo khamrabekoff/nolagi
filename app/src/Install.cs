@@ -143,8 +143,8 @@ namespace Pckit
             var answer = quiet ? MessageBoxResult.Yes : MessageBox.Show(
                 "Удалить Nolagi с компьютера?\n\n" +
                 "Настройки Windows, которые вы применили, останутся. Чтобы вернуть всё как было, нажмите «Нет», " +
-                "откройте Nolagi → «Откат» → «Вернуть всё», а потом удалите программу.\n\n" +
-                "Журнал отката сохраняется: если поставите Nolagi снова, отменить изменения можно будет и тогда.",
+                "откройте Nolagi, «История», «Вернуть всё», а потом удалите программу.\n\n" +
+                "История сохраняется: если поставите Nolagi снова, вернуть настройки можно будет и тогда.",
                 "Удаление Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
 

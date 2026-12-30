@@ -1,4 +1,4 @@
-// Nolagi.exe - «Главная»: что сделать сейчас, что мешает на этом ПК и железо одной карточкой. C# 5.
+// Nolagi.exe - «Главная»: одна большая карточка с выводом и действием, ниже остальное. C# 5.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -41,6 +41,7 @@ namespace Pckit
             homeCheckStarted = true;
             try { await Health(false); }
             catch (Exception ex) { healthError = ex.Message; }
+            try { if (undoCount > 0) await ReadHistory(); } catch (Exception ex) { Log.Write("history", ex.Message); }   // «последнее изменение» на главной
             if (navPc != null && navPc.IsChecked == true && !Busy) ShowMyPc();
         }
 
@@ -50,10 +51,10 @@ namespace Pckit
             string link = J.S(f, "link"), fix = J.S(f, "fix");
             var item = fix.Length > 0 ? items.FirstOrDefault(i => i.Id == fix && VisibleInMode(i) && !i.Applied) : null;
             if (item != null) return Tuple.Create<string, Action>("Показать настройку", () => AdvisorSettings("", item.Title));
-            if (link == "pckit:clean") return Tuple.Create<string, Action>("Открыть «Чистку»", () => navClean.IsChecked = true);
+            if (link == "pckit:clean") return Tuple.Create<string, Action>("Посмотреть, что занимает", () => navClean.IsChecked = true);
             if (link == "pckit:startup") return Tuple.Create<string, Action>("Открыть «Автозагрузку»", () => navStart.IsChecked = true);
-            if (link == "pckit:undo") return Tuple.Create<string, Action>("Открыть «Откат»", () => navUndo.IsChecked = true);
-            if (link == "pckit:bios") return onCheckPage ? null : Tuple.Create<string, Action>("Где это включить", () => navCheck.IsChecked = true);
+            if (link == "pckit:undo") return Tuple.Create<string, Action>("Открыть «Историю»", () => navUndo.IsChecked = true);
+            if (link == "pckit:bios") return Tuple.Create<string, Action>("Где это включить", () => navRepair.IsChecked = true);
             if (link == "pckit:driver")
             {
                 string gpu = J.S(hw, "gpu").ToLowerInvariant();
@@ -62,7 +63,7 @@ namespace Pckit
                     : gpu.Contains("intel") ? "https://www.intel.com/content/www/us/en/download-center/home.html" : null;
                 return url == null ? null : Tuple.Create<string, Action>("Скачать драйвер", () => Links.Open(url));
             }
-            if (link.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return Tuple.Create<string, Action>("Открыть Параметры Windows", () => Links.Open(link));
+            if (link.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return Tuple.Create<string, Action>(link.Contains("display") ? "Открыть настройки экрана" : "Открыть Параметры Windows", () => Links.Open(link));
             return null;
         }
 
@@ -87,11 +88,11 @@ namespace Pckit
                 string detail = tips ? "Прежняя версия могла выключить уведомления программ из трея. Изменится только ваш профиль."
                     : "Из autoexec.cfg будет убран блок старой версии Nolagi. Ваши строки за его пределами останутся.";
                 var sp = new StackPanel();
-                sp.Children.Add(T("Изменение прежней версии", 16, "Txt", FontWeights.SemiBold));
+                sp.Children.Add(T("Осталось от прежней версии Nolagi", 16, "Txt", FontWeights.SemiBold));
                 sp.Children.Add(T(detail, 14, "Mut"));
                 var btn = Btn(action); btn.HorizontalAlignment = HorizontalAlignment.Left; btn.Margin = new Thickness(0,10,0,0);
                 btn.Click += async (sender, args) => {
-                    if (!Ask(action + "?", detail + "\n\nВ старом журнале нет владельца. Подтвердите, что эту настройку меняли вы.", action)) return;
+                    if (!Ask(action + "?", detail + "\n\nВ старой записи не указано, кто её сделал. Подтвердите, что эту настройку меняли вы.", action)) return;
                     ShowOverlay(action);
                     string result;
                     try
@@ -99,7 +100,7 @@ namespace Pckit
                         var r = await Bridge.Run("repair-legacy -ConfirmLegacy", new[] { id }, null);
                         legacyChanges = J.O(r, "legacy");
                         undoCount = (int)J.N(r, "undoCount");
-                        result = J.B(r, "fixed") ? "Изменение прежней версии убрано" : "Не удалось подтвердить изменение. Проверьте журнал.";
+                        result = J.B(r, "fixed") ? "Изменение прежней версии убрано" : "Не удалось подтвердить изменение. Проверьте «Историю».";
                         if (tips && J.B(r, "fixed")) {
                             tipsRepaired = true;
                             await Task.WhenAny(Task.Run(() => TrayNotices.Refresh()), Task.Delay(3000));
@@ -115,139 +116,178 @@ namespace Pckit
             }
         }
 
+        // ---------------------------------------------------------------- «Главная»: один вывод и одно главное действие
+
+        /// Находка, которую можно показать большой карточкой или строкой списка.
+        class Hint
+        {
+            public string Glyph = "", Soft = "AccSoft", Strong = "Acc", Title = "", Text = "", Short = "";
+            public List<KeyValuePair<string, Action>> Do = new List<KeyValuePair<string, Action>>();
+            public Hint Add(string text, Action act) { Do.Add(new KeyValuePair<string, Action>(text, act)); return this; }
+        }
+
+        List<Dictionary<string, object>> Problems()
+        {
+            return (homeHealth ?? new List<Dictionary<string, object>>()).Where(f => J.S(f, "severity") == "bad" || J.S(f, "severity") == "warn").OrderBy(f => J.S(f, "severity") == "bad" ? 0 : 1).ToList();
+        }
+
+        /// То, что ждёт решения прямо сейчас: показывается раньше любых советов.
+        IEnumerable<Hint> UrgentHints()
+        {
+            if (pendingOperation != null)
+            {
+                bool undo = J.S(pendingOperation, "kind") == "undo";
+                var h = new Hint { Glyph = "\uE7A7", Soft = "WarnSoft", Strong = "Warn", Title = "Прошлая операция не закончилась",
+                    Text = undo ? "Возврат настроек прервался. Часть уже возвращена, остальное можно закончить." : "Компьютер выключился или программа закрылась, пока Nolagi меняла настройки. Можно закончить или вернуть всё как было." };
+                var op = pendingOperation;
+                h.Add("Закончить", () => { var _ = ChangeHistory("resume", op, null); });
+                if (!undo) h.Add("Вернуть как было", () => { var _ = ChangeHistory("undo-operation", op, null); });
+                yield return h;
+            }
+            if (NeedsReboot)
+                yield return new Hint { Glyph = "\uE777", Title = "Перезагрузите компьютер", Text = "Часть настроек уже записана, но заработает после перезагрузки." }
+                    .Add("Перезагрузить…", RebootNow).Add("Позже", () => { rebootLater = true; ShowMyPc(); });
+            var broken = homeHealth == null ? null : homeHealth.Where(f => J.S(f, "severity") == "error").Select(f => J.S(f, "title")).ToList();
+            if (healthError != null || (broken != null && broken.Count > 0))
+                yield return new Hint { Glyph = "\uE783", Soft = "WarnSoft", Strong = "Warn", Title = broken == null || broken.Count == 0 ? "Не удалось закончить проверку" : "Не удалось проверить: " + string.Join(", ", broken.Take(2)) + (broken.Count > 2 ? " и ещё " + (broken.Count - 2) : ""),
+                    Text = "Windows не ответила вовремя. На компьютере ничего не изменилось." }
+                    .Add("Повторить проверку", () => { homeHealth = null; healthError = null; homeCheckStarted = false; ShowMyPc(); StartHomeCheck(); }).Add("Подробности", () => navCheck.IsChecked = true);
+            if (drifted.Count > 0) yield return GuardHint();
+        }
+
+        Hint ProblemHint(Dictionary<string, object> f)
+        {
+            string text = J.S(f, "detail").Length > 0 ? J.S(f, "detail") : J.S(f, "hint");
+            var h = new Hint { Glyph = J.S(f, "title").StartsWith("Монитор") ? "\uE7F4" : "\uE7BA", Soft = "WarnSoft", Strong = "Warn", Title = J.S(f, "title"), Text = text, Short = J.S(f, "hint").Length > 0 ? J.S(f, "hint") : text };
+            var act = FindingAction(f, false);
+            if (act != null) h.Add(act.Item1, act.Item2);
+            return h.Add(act != null ? "Как это сделать" : "Что сделать", () => navCheck.IsChecked = true);
+        }
+
+        /// Советы. Ответ на «Что вас беспокоит?» решает, что из этого идёт первым.
+        List<Hint> AdviceHints(MatchReport last)
+        {
+            var problems = Problems().Select(ProblemHint).ToList();
+            var match = new List<Hint>();
+            if (last != null && last.Freezes > 0)
+            {
+                var cause = last.Causes.FirstOrDefault();
+                var h = new Hint { Glyph = "\uE9D2", Soft = "WarnSoft", Strong = "Warn", Title = "В прошлой игре " + (last.Freezes == 1 ? "был " : "было ") + FreezeWord(last.Freezes),
+                    Text = last.Game + ". " + (cause != null ? cause.Text + ". Это совпадение по времени, а не доказательство." : "Явной причины на компьютере не видно."),
+                    Short = cause != null ? cause.Text : "Явной причины не видно" };
+                match.Add(h.Add("Посмотреть разбор", () => navMatch.IsChecked = true));
+            }
+            var settings = new List<Hint>();
+            int n = items.Count(i => CanSelectRecommendation(i) && i.ForGames);
+            if (n > 0) settings.Add(new Hint { Glyph = "\uE945", Title = "Есть " + Plural(n, "настройка", "настройки", "настроек") + " для игр", Text = "Они подходят этому компьютеру. Сначала покажем, что изменится.", Short = "Подходят этому компьютеру" }
+                .Add("Посмотреть " + Plural(n, "настройку", "настройки", "настроек"), ShowForYou));
+            var watch = new List<Hint>();
+            if (!cfg.MatchOn && (cfg.Concern == "stutter" || cfg.Concern == "ping"))
+                watch.Add(new Hint { Glyph = "\uE9D2", Title = cfg.Concern == "ping" ? "Проверим, где пропадает связь" : "Найдём, что тормозит игру",
+                    Text = "Nolagi последит за следующей игрой и покажет, что в эти моменты происходило на компьютере и с интернетом. В саму игру не вмешивается.", Short = "Nolagi последит за следующей игрой" }
+                    .Add("Включить разбор", () => { SetMatch(true); navMatch.IsChecked = true; }));
+            // «игра дёргается» и «скачет пинг» — сначала разбор матча, «низкий FPS» и остальное — находки и настройки
+            return (cfg.Concern == "stutter" || cfg.Concern == "ping" ? match.Concat(watch).Concat(problems).Concat(settings) : problems.Concat(match).Concat(settings)).ToList();
+        }
+
         void ShowMyPc()
         {
-            var body = new StackPanel { MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left };
-            if (pendingOperation != null) body.Children.Add(InterruptedCard(pendingOperation));
+            var body = new StackPanel { MaxWidth = PageWidth, HorizontalAlignment = HorizontalAlignment.Left };
+            var last = cfg.MatchOn ? MatchStore.Read(MatchStore.FilePath).FirstOrDefault() : null;
+            var urgent = UrgentHints().ToList();
+            bool checking = homeHealth == null && healthError == null;
+            var advice = AdviceHints(last);
+            var all = urgent.Concat(advice).ToList();
             if (news.Count > 0) body.Children.Add(NewsCards());
-            if (cfg.NewsFrom != null) body.Children.Add(HomeUpdated());
-            if (drifted.Count > 0) body.Children.Add(HomeGuard());
+            // пока проверка не закончилась, вывод делать рано; срочное показываем сразу
+            var hero = urgent.Count > 0 ? urgent[0] : checking ? null : all.FirstOrDefault() ?? AllGood();
+            body.Children.Add(hero == null ? CheckingCard() : HeroCard(hero));
+            var rest = all.Where(h => h != hero && h.Do.Count > 0).Take(3).ToList();
+            if (rest.Count > 0) body.Children.Add(ListCard(checking ? "Уже нашли" : "Ещё нашли", rest.Select(h => (UIElement)Row(h.Title, h.Short.Length > 0 ? h.Short : h.Text, Go(h.Do[0].Key, h.Do[0].Value)))));
+            if (cfg.Useful && !cfg.ConsentAsked) body.Children.Add(HomeConsent());
+            var recent = new List<UIElement>();
+            if (cfg.NewsFrom != null)
+            {
+                var row = new WrapPanel();
+                var see = Go("Что нового", ShowWhatsNew); see.Margin = new Thickness(0, 0, 8, 0);
+                row.Children.Add(see); row.Children.Add(Go("Скрыть", CloseNews));
+                recent.Add(Row("Nolagi обновилась до " + App.Version, null, row));
+            }
+            if (last != null) recent.Add(Row("Последняя игра: " + last.Game + ", " + When(last.At.ToString("s")), "В среднем " + Math.Round(last.Avg) + " FPS, " + (last.Freezes == 0 ? "фризов нет" : FreezeWord(last.Freezes)), Go("Разбор", () => navMatch.IsChecked = true)));
+            else if (cfg.Concern != "stutter" && cfg.Concern != "ping" || cfg.MatchOn)
+                recent.Add(Row("Разбор матча", cfg.MatchOn ? "Включён. Сыграйте, и после выхода из игры здесь появится отчёт." : "Nolagi последит за игрой и покажет, откуда берутся рывки.",
+                    Go(cfg.MatchOn ? "Открыть" : "Включить", () => { if (!cfg.MatchOn) SetMatch(true); navMatch.IsChecked = true; })));
+            var change = operations.FirstOrDefault();
+            if (change != null) recent.Add(Row("Последнее изменение: " + OperationDate(J.S(change, "at")).ToLowerInvariant(), OperationTitle(change), Go("Вернуть", () => { var _ = ChangeHistory("undo-operation", change, null); })));
+            body.Children.Add(ListCard(null, recent));
             AddLegacyCards(body);
-            body.Children.Add(HomeAdvice());
-            body.Children.Add(HomeMatch());
-            body.Children.Add(HomeFindings());
             body.Children.Add(HomeHardware());
             SetPage(PageFrame("Главная", null, Scroll(body)));
         }
 
-        Border HomeAdvice()
+        Hint AllGood()
         {
-            var rec = items.Where(CanSelectRecommendation).ToList();
-            int partial = items.Count(i => VisibleInMode(i) && i.Status == "partial");
-            int reversible = items.Count(i => i.Undoable);
+            int unknown = homeHealth == null ? 0 : homeHealth.Count(f => J.S(f, "severity") == "unknown");
+            var h = new Hint { Glyph = "\uE73E", Soft = "OkSoft", Strong = "Ok", Title = "Проблем не нашли",
+                Text = "Менять ничего не нужно." + (unknown > 0 ? " По части пунктов Windows не дала данных: " + unknown + "." : "") };
+            h.Add("Замерить FPS", () => navFps.IsChecked = true);
+            if (unknown > 0) h.Add("Подробности", () => navCheck.IsChecked = true);
+            return h;
+        }
 
+        static Border HeroCard(Hint h)
+        {
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.Children.Add(rec.Count > 0 ? RoundIcon("\uE945", "AccSoft", "Acc") : RoundIcon("\uE73E", "OkSoft", "Ok"));
-            var sp = new StackPanel();
-            Grid.SetColumn(sp, 1);
-            g.Children.Add(sp);
-
-            sp.Children.Add(T(rec.Count > 0 ? "Для этого ПК есть " + Plural(rec.Count, "рекомендация", "рекомендации", "рекомендаций") : "Рекомендации выполнены", 20, "Txt", FontWeights.SemiBold));
-            var about = T(rec.Count > 0
-                ? "Это безопасные настройки: они убирают лишнюю работу в фоне и то, что мешает во время игры. Сначала покажем список, лишнее можно снять."
-                : "Базовые настройки уже включены. Остальное — по желанию: начните с замера FPS, меняйте по одной настройке и сравнивайте.", 14, "Mut");
-            about.Margin = new Thickness(0, 4, 0, 14);
-            sp.Children.Add(about);
-
-            var row = new WrapPanel();
-            Action<Button, Action> put = (b, act) => { b.Margin = new Thickness(0, 0, 8, 6); b.Click += (s, e) => act(); row.Children.Add(b); };
-            if (rec.Count > 0) put(Btn("Посмотреть и применить", "Primary"), ApplyRecommendations);
-            put(Btn("Замерить FPS", rec.Count > 0 ? "Btn" : "Primary"), () => navFps.IsChecked = true);
-            put(Btn("Спросить помощника"), () => navAdvisor.IsChecked = true);
+            g.Children.Add(RoundIcon(h.Glyph, h.Soft, h.Strong));
+            var sp = new StackPanel(); Grid.SetColumn(sp, 1); g.Children.Add(sp);
+            sp.Children.Add(T(h.Title, 22, "Txt", FontWeights.SemiBold));
+            var t = T(h.Text, 14, "Mut"); t.Margin = new Thickness(0, 5, 0, 0); t.MaxWidth = 640; t.HorizontalAlignment = HorizontalAlignment.Left;
+            sp.Children.Add(t);
+            var row = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
+            for (int i = 0; i < h.Do.Count; i++)
+            {
+                var act = h.Do[i].Value;
+                var b = Btn(h.Do[i].Key, i == 0 ? "Primary" : "Btn"); b.Margin = new Thickness(0, 0, 8, 0); b.Click += (s, e) => act();
+                row.Children.Add(b);
+            }
             sp.Children.Add(row);
-
-            var facts = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            Action<string, string, int> fact = (label, key, n) =>
-            {
-                if (n == 0) return;
-                var b = Btn(label + ": " + n, "Link"); b.Margin = new Thickness(0, 0, 20, 0);
-                b.Click += (s, e) => { navSet.IsChecked = true; curSection = key; search.Text = ""; ApplyFilter(); };
-                facts.Children.Add(b);
-            };
-            fact("Включено", "", items.Count(i => i.Applied));
-            fact("Включено частично", PartialFilter, partial);
-            fact("Можно откатить", UndoFilter, reversible);
-            if (facts.Children.Count > 0) sp.Children.Add(facts);
-            var card = Card(g, new Thickness(20));
-            card.Margin = new Thickness(0, 0, 0, 14);
-            return card;
+            var c = Card(g, new Thickness(22)); c.Margin = new Thickness(0, 0, 0, 14);
+            return c;
         }
 
-        async void ApplyRecommendations()
+        Border CheckingCard()
         {
-            navSet.IsChecked = true;       // результат виден сразу в списке настроек
-            curSection = SuggestedFilter; search.Text = ""; ApplyFilter();
-            var chosen = ReviewChanges(items.Where(CanSelectRecommendation).ToList(), false);
-            if (chosen != null) await RunWithOverlay("Применяю рекомендации", "apply", chosen.Select(i => i.Id).ToList());
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            var spin = Spinner(36); spin.Margin = new Thickness(4, 4, 20, 0); spin.VerticalAlignment = VerticalAlignment.Top;
+            g.Children.Add(spin);
+            var sp = new StackPanel(); Grid.SetColumn(sp, 1); g.Children.Add(sp);
+            sp.Children.Add(T("Проверяем монитор, память, диск и драйвер", 22, "Txt", FontWeights.SemiBold));
+            sp.Children.Add(T("Обычно меньше минуты. Только смотрим, ничего не меняем. Программой уже можно пользоваться.", 14, "Mut"));
+            var c = Card(g, new Thickness(22)); c.Margin = new Thickness(0, 0, 0, 14);
+            return c;
         }
 
-        Border HomeFindings()
+        /// Подобранные настройки: игровые уже отмечены, остальное человек отмечает сам.
+        void ShowForYou()
         {
-            var sp = new StackPanel();
-            sp.Children.Add(T("Что мешает играм", 16, "Txt", FontWeights.SemiBold));
-            if (homeHealth == null)
-            {
-                var w = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-                if (healthError == null) w.Children.Add(Spinner(18));
-                w.Children.Add(T(healthError == null ? "  Проверяю монитор, память, диск и драйвер…" : "Проверка не завершилась. Откройте вкладку «Проверка» и повторите.", 14, "Mut"));
-                sp.Children.Add(w);
-            }
-            else
-            {
-                var found = homeHealth.Where(f => J.S(f, "severity") == "bad" || J.S(f, "severity") == "warn").OrderBy(f => J.S(f, "severity") == "bad" ? 0 : 1).ToList();
-                if (found.Count == 0)
-                {
-                    var ok = T(homeHealth.Any(f => J.S(f, "severity") == "error") ? "Часть проверок не удалась. Откройте подробности и повторите."
-                        : homeHealth.Count == 0 || homeHealth.Any(f => J.S(f, "severity") == "unknown") ? "По части проверок нет данных. Подробнее ниже."
-                        : "В выполненных проверках проблем не нашли.", 14, "Mut");
-                    ok.Margin = new Thickness(0, 6, 0, 0);
-                    sp.Children.Add(ok);
-                }
-                foreach (var f in found.Take(4))
-                {
-                    var g = new Grid { Margin = new Thickness(0, 12, 0, 0) };
-                    g.ColumnDefinitions.Add(new ColumnDefinition());
-                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var tx = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-                    var head = new WrapPanel();
-                    bool bad = J.S(f, "severity") == "bad";
-                    head.Children.Add(Pill(bad ? "исправить" : "внимание", bad ? "BadSoft" : "WarnSoft", bad ? "Bad" : "Warn", null));
-                    head.Children.Add(T(J.S(f, "title"), 14, "Txt", FontWeights.SemiBold));
-                    tx.Children.Add(head);
-                    string hint = J.S(f, "hint").Length > 0 ? J.S(f, "hint") : J.S(f, "detail");
-                    var h = T(hint, 13, "Mut"); h.Margin = new Thickness(0, 3, 0, 0);
-                    tx.Children.Add(h);
-                    g.Children.Add(tx);
-                    var act = FindingAction(f, false);
-                    if (act != null)
-                    {
-                        var b = Btn(act.Item1); b.VerticalAlignment = VerticalAlignment.Center;
-                        b.Click += (s, e) => act.Item2();
-                        Grid.SetColumn(b, 1); g.Children.Add(b);
-                    }
-                    sp.Children.Add(g);
-                }
-                var all = Btn(found.Count > 4 ? "Показать всё (" + found.Count + ")" : "Подробная проверка", "Link");
-                all.HorizontalAlignment = HorizontalAlignment.Left; all.Margin = new Thickness(0, 12, 0, 0);
-                all.Click += (s, e) => navCheck.IsChecked = true;
-                sp.Children.Add(all);
-            }
-            var card = Card(sp, new Thickness(20, 16, 20, 16));
-            card.Margin = new Thickness(0, 0, 0, 14);
-            return card;
+            optAll = false; optQuery = "";
+            foreach (var i in items) i.Selected = CanSelectRecommendation(i) && i.ForGames;
+            if (navSet.IsChecked == true) ShowSettings(); else navSet.IsChecked = true;
         }
 
-        Border HomeHardware()
+        FrameworkElement HomeHardware()
         {
-            var grid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 6, 0, 0) };
+            var grid = new UniformGrid { Columns = 3 };
             Action<string, string, string> cell = (cap, main, sub) =>
             {
-                var c = new StackPanel { Margin = new Thickness(0, 10, 16, 6) };
-                c.Children.Add(T(cap, 12.5, "Mut"));
-                c.Children.Add(T(string.IsNullOrEmpty(main) ? "Не определено" : main, 14.5, "Txt", FontWeights.SemiBold));
-                if (!string.IsNullOrEmpty(sub)) c.Children.Add(T(sub, 12.5, "Mut"));
+                var c = new StackPanel { Margin = new Thickness(0, 4, 16, 10) };
+                c.Children.Add(T(cap, 13, "Mut"));
+                c.Children.Add(T(string.IsNullOrEmpty(main) ? "Нет данных" : main, 14, "Txt", FontWeights.SemiBold));
+                if (!string.IsNullOrEmpty(sub)) c.Children.Add(T(sub, 13, "Mut"));
                 grid.Children.Add(c);
             };
             object ssd = J.Get(hw, "ssd");
@@ -257,16 +297,17 @@ namespace Pckit
             cell("Процессор", Clean(J.S(hw, "cpu")), null);
             cell("Видеокарта", Clean(J.S(hw, "gpu")), J.S(hw, "driver").Length > 0 ? "Драйвер " + J.S(hw, "driver") : null);
             cell("Оперативная память", J.N(hw, "ramGb") > 0 ? J.N(hw, "ramGb") + " ГБ" : "", (J.S(hw, "ramType") + (J.N(hw, "ramMhz") > 0 ? " · " + J.N(hw, "ramMhz") + " МГц" : "")).Trim(' ', '·'));
-            cell("Системный диск", ssd is bool ? ((bool)ssd ? "SSD" : "HDD, медленный") : "", null);
+            cell("Системный диск", ssd is bool ? ((bool)ssd ? "SSD" : "Жёсткий диск, медленный") : "", null);
             cell("Монитор", J.N(hw, "hz") > 0 ? J.N(hw, "hz") + " Гц" : "", null);
             cell("Интернет", J.B(hw, "wired") ? "Кабель" : J.B(hw, "wifi") ? "Wi‑Fi" : "", J.B(hw, "wifi") ? "По кабелю пинг стабильнее" : null);
             cell("Windows", J.S(hw, "os"), J.S(hw, "build").Length > 0 ? "Сборка " + J.S(hw, "build") : null);
             cell("Игры в Steam", games.Count > 0 ? string.Join(", ", games) : "CS2 и Dota 2 не найдены", null);
             if (J.B(hw, "laptop")) cell("Тип", "Ноутбук", "Играйте от сети");
-            var sp = new StackPanel();
-            sp.Children.Add(T("Этот компьютер", 16, "Txt", FontWeights.SemiBold));
-            sp.Children.Add(grid);
-            return Card(sp, new Thickness(20, 16, 20, 12));
+            var head = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            head.Inlines.Add(new System.Windows.Documents.Run("Этот компьютер") { FontWeight = FontWeights.SemiBold });
+            string brief = string.Join(", ", new[] { Clean(J.S(hw, "cpu")), Clean(J.S(hw, "gpu")), J.N(hw, "ramGb") > 0 ? J.N(hw, "ramGb") + " ГБ" : "" }.Where(x => x.Length > 0));
+            head.Inlines.Add(new System.Windows.Documents.Run("   " + brief) { Foreground = Res("Mut") });
+            return Card(Named(new Expander { Header = head, Content = grid }, "Этот компьютер: " + brief), new Thickness(16, 12, 16, 12));
         }
     }
 }

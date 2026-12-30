@@ -191,8 +191,8 @@ namespace Pckit
             if (quickRunning) return;
             var bench = J.O(fpsStatus, "bench");
             string log = J.S(bench, "log"), steam = QuickTest.SteamExe();
-            if (steam == null || log.Length == 0) { Tell("Не найден Steam или CS2", "Запустите CS2 один раз через Steam и откройте вкладку снова."); return; }
-            if (QuickTest.GameOpen) { Tell("Сначала закройте CS2", "Nolagi запустит игру сам."); return; }
+            if (steam == null || log.Length == 0) { Tell("Не найден Steam или CS2", "Запустите CS2 один раз через Steam и вернитесь сюда."); return; }
+            if (QuickTest.GameOpen) { Tell("Сначала закройте CS2", "Nolagi запустит игру сама."); return; }
             if (tracker != null && tracker.Recording) { Tell("Идёт запись замера", "Остановите её и начните проверку снова."); return; }
             if (!Ask(after ? "Замер после настроек" : "Замер до настроек",
                 "Nolagi трижды запустит CS2 на карте «CS2 FPS Benchmark» и сам закроет игру. Это займёт около 10 минут, в это время ПК лучше не трогать.\n\nНужна подписка на карту в Мастерской Steam. Если Steam спросит, запустить ли игру с параметрами, согласитесь. Графику в игре между замерами не меняйте.",
@@ -249,7 +249,7 @@ namespace Pckit
                 quickLabel = T(quickText.Length > 0 ? quickText : "Готовлюсь…", 14, "Acc", FontWeights.SemiBold); quickLabel.Margin = new Thickness(0, 8, 0, 0);
                 c.Children.Add(quickLabel);
                 say("Замер считается, только если пройдут все три прогона.");
-                put("Остановить", "Btn", () => { quickStop = true; quickLabel.Text = "Останавливаю. CS2 можно закрыть."; });
+                put("Остановить", "Btn", () => { quickStop = true; quickLabel.Text = "Останавливаем. CS2 можно закрыть."; });
             }
             else if (s.Stage == "before")
             {
@@ -260,8 +260,8 @@ namespace Pckit
                 if (changed.Count == 0)
                 {
                     say(rec.Count > 0 ? "Шаг 2: примените рекомендации, перезагрузите ПК и вернитесь сюда." : "Шаг 2: включите настройки, которые хотите проверить, перезагрузите ПК и вернитесь сюда.");
-                    if (rec.Count > 0) put("Посмотреть рекомендации", "Primary", ApplyRecommendations);
-                    else put("Открыть «Настройки»", "Primary", () => navSet.IsChecked = true);
+                    if (rec.Count > 0) put("Посмотреть рекомендации", "Primary", ShowForYou);
+                    else put("Открыть «Оптимизацию»", "Primary", () => navSet.IsChecked = true);
                 }
                 else
                 {
@@ -283,12 +283,12 @@ namespace Pckit
                 say("Было: " + Math.Round(a.Average(x => x.Avg)) + " FPS, 1% low " + Math.Round(a.Average(x => x.Low1)) + ". " + v.Text);
                 var added = items.Where(i => s.SetAfter.Contains(i.Id) && !s.SetBefore.Contains(i.Id) && i.Undoable && i.Applied).ToList();
                 if ((v.State == "worse" || v.State == "mixed") && added.Count > 0)
-                    put("Вернуть настройки", "Danger", async () => { var chosen = ReviewChanges(added, true); if (chosen != null) await RunWithOverlay("Откатываю настройки", "undo", chosen.Select(i => i.Id).ToList()); });
+                    put("Вернуть настройки", "Danger", async () => { await ReturnSelected(added.Select(i => i.Id).ToList()); });
                 put("Проверить ещё раз", "Btn", reset);
             }
             else
             {
-                say("Nolagi сам запустит карту «CS2 FPS Benchmark» до настроек и после них, сравнит и честно скажет, есть ли разница. Два захода примерно по 10 минут.");
+                say("Nolagi сама запустит карту «CS2 FPS Benchmark» до настроек и после них, сравнит и честно скажет, есть ли разница. Два захода примерно по 10 минут.");
                 put("Начать", "Primary", () => RunQuick(false));
                 put("Карта в Мастерской Steam", "Btn", () => Links.Open("https://steamcommunity.com/sharedfiles/filedetails/?id=" + QuickTest.Map));
             }

@@ -70,39 +70,23 @@ namespace Pckit
             catch { return ""; }
         }
 
-        Border HomeGuard()
+        Hint GuardHint()
         {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.Children.Add(RoundIcon("\uE7BA", "WarnSoft", "Warn"));
-            var sp = new StackPanel();
-            Grid.SetColumn(sp, 1);
-            g.Children.Add(sp);
-            sp.Children.Add(T(drifted.Count == 1 ? "Одна ваша настройка сбилась" : "Сбились " + Plural(drifted.Count, "ваша настройка", "ваши настройки", "ваших настроек"), 16, "Txt", FontWeights.SemiBold));
             var names = items.Where(i => drifted.Contains(i.Id)).Select(i => i.Title).ToList();
-            var tx = T((driftAfterUpdate ? "После обновления Windows изменились: " : "Их изменила Windows, другая программа или вы сами: ") + string.Join(", ", names.Take(4)) + (names.Count > 4 ? " и ещё " + (names.Count - 4) : "") + ".", 13.5, "Mut");
-            tx.Margin = new Thickness(0, 4, 0, 12);
-            sp.Children.Add(tx);
-            var row = new WrapPanel();
-            var back = Btn("Посмотреть и вернуть", "Primary"); back.Margin = new Thickness(0, 0, 8, 0);
-            back.Click += async (s, e) =>
-            {
-                var chosen = ReviewChanges(items.Where(i => drifted.Contains(i.Id) && CanApply(i)).ToList(), false);
-                if (chosen != null) await RunWithOverlay("Возвращаю настройки", "apply", chosen.Select(i => i.Id).ToList());
-            };
-            var leave = Btn("Оставить как есть");
-            leave.Click += (s, e) =>
-            {
-                cfg.Watched.RemoveAll(drifted.Contains);
-                drifted.Clear(); cfg.Save();
-                ShowMyPc();
-            };
-            row.Children.Add(back); row.Children.Add(leave);
-            sp.Children.Add(row);
-            var card = Card(g, new Thickness(20));
-            card.Margin = new Thickness(0, 0, 0, 14);
-            return card;
+            return new Hint { Glyph = "\uE7BA", Soft = "WarnSoft", Strong = "Warn",
+                Title = drifted.Count == 1 ? "Одна ваша настройка сбилась" : "Сбились " + Plural(drifted.Count, "ваша настройка", "ваши настройки", "ваших настроек"),
+                Text = (driftAfterUpdate ? "После обновления Windows изменились: " : "Их изменила Windows, другая программа или вы сами: ") + string.Join(", ", names.Take(4)) + (names.Count > 4 ? " и ещё " + (names.Count - 4) : "") + "." }
+                .Add("Включить снова…", async () =>
+                {
+                    var chosen = ReviewChanges(items.Where(i => drifted.Contains(i.Id) && CanApply(i)).ToList(), true);
+                    if (chosen != null) await RunWithOverlay("Включаем настройки", "apply", chosen.Select(i => i.Id).ToList());
+                })
+                .Add("Оставить как есть", () =>
+                {
+                    cfg.Watched.RemoveAll(drifted.Contains);
+                    drifted.Clear(); cfg.Save();
+                    ShowMyPc();
+                });
         }
 
         // ---------------------------------------------------------------- разбор матча
@@ -133,7 +117,7 @@ namespace Pckit
         {
             cfg.MatchOn = on;
             if (!cfg.Save()) { cfg.MatchOn = !on; Tell("Не удалось сохранить настройку", "Проверьте, есть ли место на системном диске, и повторите."); }
-            if (cfg.MatchOn) StartMatch(); else StopMatch();
+            if (cfg.MatchOn) { StartMatch(); OfferAutostart("Тогда разбор будет готов после каждой игры."); } else StopMatch();
             if (!KeepInTray && IsVisible) RemoveTray();
             RenderMatchStatus();
         }
@@ -166,7 +150,7 @@ namespace Pckit
 
         void ShowMatch()
         {
-            var outer = new StackPanel { MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left };
+            var outer = new StackPanel { MaxWidth = PageWidth, HorizontalAlignment = HorizontalAlignment.Left };
             var reports = MatchStore.Read(MatchStore.FilePath);
 
             var sw = new StackPanel();
@@ -176,7 +160,7 @@ namespace Pckit
             sw.Children.Add(on);
             matchStatus = T("", 13.5, "Mut"); matchStatus.Margin = new Thickness(28, 4, 0, 0);
             sw.Children.Add(matchStatus);
-            var about = T("Запустите игру как обычно. Когда закроете её, здесь появится отчёт: сколько было фризов, что происходило на ПК в эти моменты и как вёл себя интернет. Записывается всё время от запуска до выхода, вместе с меню. Nolagi должен быть открыт или свёрнут в трей.", 13, "Mut");
+            var about = T("Запустите игру как обычно. Когда закроете её, здесь появится отчёт: сколько было фризов, что происходило на ПК в эти моменты и как вёл себя интернет. Записывается всё время от запуска до выхода, вместе с меню. Nolagi должна быть открыта или свёрнута к часам.", 13, "Mut");
             about.Margin = new Thickness(28, 6, 0, 0);
             sw.Children.Add(about);
             var games = Btn("Какие игры узнаёт Nolagi", "Link"); games.HorizontalAlignment = HorizontalAlignment.Left; games.Margin = new Thickness(28, 8, 0, 0);
@@ -297,31 +281,8 @@ namespace Pckit
             };
             var g = new StackPanel();
             g.Children.Add(canvas);
-            g.Children.Add(new TextBlock { Text = r.Marks.Length > 0 ? "FPS по ходу игры, красные линии — фризы" : "FPS по ходу игры", FontSize = 11.5, Foreground = Res("Mut") });
+            g.Children.Add(new TextBlock { Text = r.Marks.Length > 0 ? "FPS по ходу игры, красные линии — фризы" : "FPS по ходу игры", FontSize = 13, Foreground = Res("Mut") });
             return g;
-        }
-
-        /// На главной: последняя игра или предложение включить разбор.
-        Border HomeMatch()
-        {
-            var last = cfg.MatchOn ? MatchStore.Read(MatchStore.FilePath).FirstOrDefault() : null;
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var tx = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-            tx.Children.Add(T(last != null ? "Последняя игра: " + last.Game + ", " + (last.Freezes == 0 ? "без фризов" : FreezeWord(last.Freezes)) : "Разбор матча", 16, "Txt", FontWeights.SemiBold));
-            var main = last == null ? null : last.Causes.FirstOrDefault();
-            string text = last != null ? (main != null ? main.Text + ". " : "") + "Средний FPS " + Math.Round(last.Avg) + ", 1% low " + Math.Round(last.Low1) + "."
-                : cfg.MatchOn ? "Включён. Сыграйте, и после выхода из игры здесь появится отчёт." : "Бывают фризы? Nolagi последит за игрой и покажет, что в эти моменты происходило на ПК и с интернетом.";
-            var t = T(text, 13.5, "Mut"); t.Margin = new Thickness(0, 4, 0, 0);
-            tx.Children.Add(t);
-            g.Children.Add(tx);
-            var b = Btn(cfg.MatchOn ? "Открыть" : "Включить"); b.VerticalAlignment = VerticalAlignment.Center;
-            b.Click += (s, e) => { if (!cfg.MatchOn) SetMatch(true); navMatch.IsChecked = true; };
-            Grid.SetColumn(b, 1); g.Children.Add(b);
-            var card = Card(g, new Thickness(20, 16, 20, 16));
-            card.Margin = new Thickness(0, 0, 0, 14);
-            return card;
         }
     }
 }

@@ -13,14 +13,14 @@ namespace Pckit
         async void ShowDnsAdapters(StackPanel box)
         {
             box.Children.Clear();
-            box.Children.Add(T("Ищу сетевые адаптеры…", 14, "Mut"));
+            box.Children.Add(T("Ищем сетевые подключения…", 14, "Mut"));
             List<Dictionary<string, object>> adapters;
             try { adapters = J.A(await Bridge.Run("dns-adapters", null, null), "items"); }
             catch (Exception ex)
             {
                 box.Children.Clear();
                 box.Children.Add(T("Не удалось прочитать сетевые адаптеры. Ничего не меняли.", 14, "Warn"));
-                box.Children.Add(new Expander { Header = "Подробности", Content = T(ex.Message, 13, "Mut"), Foreground = Res("Txt") });
+                box.Children.Add(new Expander { Header = "Подробнее", Content = T(ex.Message, 13, "Mut"), Foreground = Res("Txt") });
                 box.Children.Add(DnsLink("Повторить", () => ShowDnsAdapters(box)));
                 return;
             }
@@ -74,13 +74,13 @@ namespace Pckit
             box.Children.Clear();
             var w = new StackPanel { Orientation = Orientation.Horizontal };
             w.Children.Add(Spinner(20));
-            var wt = new TextBlock { Text = "  Замеряю…", Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Center };
+            var wt = new TextBlock { Text = "  Сравниваем…", Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Center };
             w.Children.Add(wt);
             box.Children.Add(w);
             Dictionary<string, object> r;
             try
             {
-                r = await Bridge.Run("dns-bench", new[] { adapterId }, m => Dispatcher.BeginInvoke(new Action(() => { if (J.S(m, "t") == "progress") wt.Text = "  Замеряю: " + J.S(m, "text"); })));
+                r = await Bridge.Run("dns-bench", new[] { adapterId }, m => Dispatcher.BeginInvoke(new Action(() => { if (J.S(m, "t") == "progress") wt.Text = "  Проверяем " + J.S(m, "text"); })));
             }
             catch (Exception ex)
             {
@@ -133,10 +133,10 @@ namespace Pckit
                     bool canDoh = J.B(x, "doh");
                     pick.Click += async (s, e) =>
                     {
-                        if (!Ask("Изменить DNS?", adapterName + "\nБыло: " + J.S(cur, "servers") + "\nБудет: " + servers + "\n\nПрежние адреса запишем в журнал. Вернуть их можно здесь же, интернет для этого не нужен.", "Изменить DNS")) return;
+                        if (!Ask("Изменить DNS?", adapterName + "\nБыло: " + J.S(cur, "servers") + "\nБудет: " + servers + "\n\nПрежние адреса сохраним. Вернуть их можно здесь же, интернет для этого не нужен.", "Изменить DNS")) return;
                         var ids = new List<string> { adapterId, key, snapshot };
                         if (canDoh && win11 && doh.IsChecked == true) ids.Add("doh");
-                        var ov = ShowOverlay("Меняю DNS на " + name);
+                        var ov = ShowOverlay("Меняем DNS на " + name);
                         ov.Step.Text = adapterName; ov.Counter.Text = "";
                         var lines = new List<Tuple<bool, string, string>>();
                         string head;

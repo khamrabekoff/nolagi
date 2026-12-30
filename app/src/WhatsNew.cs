@@ -70,7 +70,7 @@ namespace Pckit
     public partial class MainWindow
     {
         bool tipsRepaired;      // в этот запуск вернули уведомления, которые выключала прежняя «Быстрее меню и проводник»
-        CheckBox prefsAuto;     // галочка автозапуска на открытой странице «Параметры Nolagi»
+        CheckBox prefsAuto;     // галочка автозапуска на открытой странице «Параметры»
 
         /// Один раз после обновления. Возвращает true, если показали уведомление Windows.
         bool AnnounceUpdate()
@@ -94,21 +94,6 @@ namespace Pckit
             if (cfg.NewsFrom == null) return;
             cfg.NewsFrom = null; cfg.Save();
             if (navPc != null && navPc.IsChecked == true && !Busy) ShowMyPc();
-        }
-
-        Border HomeUpdated()
-        {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var t = T("Nolagi обновилась до " + App.Version, 16, "Txt", FontWeights.SemiBold); t.VerticalAlignment = VerticalAlignment.Center;
-            g.Children.Add(t);
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            var see = Btn("Что нового"); see.Margin = new Thickness(0, 0, 8, 0); see.Click += (s, e) => ShowWhatsNew();
-            var close = Btn("Закрыть"); close.Click += (s, e) => CloseNews();
-            row.Children.Add(see); row.Children.Add(close);
-            Grid.SetColumn(row, 1); g.Children.Add(row);
-            return new Border { Background = Res("AccSoft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(20, 12, 20, 12), Margin = new Thickness(0, 0, 0, 14), Child = g };
         }
 
         bool newsOpen;
@@ -166,7 +151,7 @@ namespace Pckit
             var c = Named(new CheckBox { Style = St("Chk"), IsChecked = on }, "Запускать Nolagi вместе с Windows");
             var body = new StackPanel { Width = 480 };
             body.Children.Add(T("Запускать Nolagi вместе с Windows"));
-            body.Children.Add(T("Сядет в трей у часов и сообщит об обновлении или о сбившихся настройках. Выключить можно в «Параметрах Nolagi».", 12.5, "Mut"));
+            body.Children.Add(T("Сядет в трей у часов и сообщит об обновлении или о сбившихся настройках. Выключить можно в «Параметрах».", 12.5, "Mut"));
             c.Content = body;
             return c;
         }
@@ -176,7 +161,7 @@ namespace Pckit
             bool ok = await Task.Run(() => { try { return Autostart.Set(true) && Autostart.On; } catch { return false; } });
             autoCache = ok;
             if (prefsAuto != null) prefsAuto.IsChecked = ok;
-            if (!ok) Tell("Автозапуск не включился", "Попробуйте ещё раз в «Параметрах Nolagi».");
+            if (!ok) Tell("Автозапуск не включился", "Попробуйте ещё раз в «Параметрах».");
         }
     }
 }

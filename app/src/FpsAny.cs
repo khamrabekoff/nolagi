@@ -470,16 +470,11 @@ namespace Pckit
                 var candidates = items.Where(i => added.Contains(i.Id) && i.Undoable && i.Applied).ToList();
                 if (candidates.Count > 0)
                 {
-                    var review = Btn("Проверить для отката · " + candidates.Count, "Link");
+                    var review = Btn("Вернуть недавние настройки · " + candidates.Count, "Link");
                     review.HorizontalAlignment = HorizontalAlignment.Left;
                     review.Click += async (sender, args) =>
                     {
-                        navSet.IsChecked = true;
-                        curSection = UndoFilter;
-                        search.Text = "";
-                        ApplyFilter();
-                        var chosen = ReviewChanges(candidates, true);
-                        if (chosen != null) await RunWithOverlay("Откатываю настройки", "undo", chosen.Select(i => i.Id).ToList());
+                        await ReturnSelected(candidates.Select(i => i.Id).ToList());
                     };
                     c.Children.Add(review);
                 }
@@ -530,7 +525,7 @@ namespace Pckit
             };
             var g = new StackPanel();
             g.Children.Add(canvas);
-            g.Children.Add(new TextBlock { Text = "FPS по секундам, пунктир — средний", FontSize = 11.5, Foreground = Res("Mut") });
+            g.Children.Add(new TextBlock { Text = "FPS по секундам, пунктир — средний", FontSize = 13, Foreground = Res("Mut") });
             return g;
         }
 

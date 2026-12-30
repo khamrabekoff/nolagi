@@ -129,7 +129,7 @@ namespace Pckit
         void SetGameMode(bool on)
         {
             cfg.GameModeOn = on; cfg.Save();
-            if (on) { StartGameMode(); EnsureTray(); }
+            if (on) { StartGameMode(); EnsureTray(); OfferAutostart("Тогда игровой режим включится сам, как только вы запустите игру."); }
             else
             {
                 Task.Run(() => gm.End(true));
@@ -187,7 +187,7 @@ namespace Pckit
             Activate();
             Topmost = true; Topmost = false;   // поверх остальных окон, но не навсегда
             if (!KeepInTray) RemoveTray();
-            if (shell != null) { AskConsentOnce(); StartHomeCheck(); }
+            if (shell != null) { if (!cfg.Asked) { cfg.Asked = true; cfg.Save(); } StartHomeCheck(); }
         }
 
         /// Крестик при включённом игровом режиме: прячемся в трей, иначе игровой режим перестанет работать.
@@ -228,7 +228,7 @@ namespace Pckit
             main.Children.Add(gmStatus);
             main.Children.Add(new TextBlock
             {
-                Text = "Когда вы запускаете игру, Nolagi закрывает или притормаживает программы из списка ниже, а после игры возвращает всё как было: закрытые программы запускаются снова. Работает, пока Nolagi открыт или свёрнут в трей.",
+                Text = "Когда вы запускаете игру, Nolagi закрывает или притормаживает программы из списка ниже, а после игры возвращает всё как было: закрытые программы запускаются снова. Работает, пока Nolagi открыта или свёрнута к часам.",
                 FontSize = 13, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 8, 0, 0)
             });
 
@@ -252,7 +252,7 @@ namespace Pckit
                     ? "У вас " + gbText + " памяти. Очистка кэша может замедлить повторную загрузку данных. Проверяйте эффект в одной сцене. Срабатывает при свободной памяти менее 1 ГБ, не чаще раза в две минуты."
                     : gb > 17 ? "У вас " + gbText + " памяти — Windows хватает её и так, очистка не нужна и не поможет."
                               : "Нужны права администратора.",
-                FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 2, 0, 0)
+                FontSize = 13, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(30, 2, 0, 0)
             });
             outer.Children.Add(Card(main));
 
@@ -327,7 +327,7 @@ namespace Pckit
             psp.Children.Add(new TextBlock
             {
                 Text = "Steam, FACEIT, античиты и системные программы Windows Nolagi не трогает никогда, поэтому их нет в списке.",
-                FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0)
+                FontSize = 13, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0)
             });
             var pc = Card(psp); pc.Margin = new Thickness(0, 14, 0, 0);
             outer.Children.Add(pc);
@@ -423,13 +423,13 @@ namespace Pckit
             var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             string shown = a.Running ? a.Name : KnownName(a.Exe);
             name.Children.Add(new TextBlock { Text = shown, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            name.Children.Add(new TextBlock { Text = a.Exe + (a.Running ? "" : " · сейчас не запущена"), FontSize = 12, Foreground = Res("Mut") });
+            name.Children.Add(new TextBlock { Text = a.Exe + (a.Running ? "" : " · сейчас не запущена"), FontSize = 13, Foreground = Res("Mut") });
             g.Children.Add(name);
 
             var seg = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var opts = new[] { Tuple.Create(GameRules.Close, "Закрыть"), Tuple.Create(GameRules.Low, "Ниже приоритет"), Tuple.Create(GameRules.Keep, "Не трогать") };
             string profile = editingProfile;
-            var inherited = new TextBlock { FontSize = 11.5, Foreground = Res("Mut") };
+            var inherited = new TextBlock { FontSize = 13, Foreground = Res("Mut") };
             if (profile.Length > 0) name.Children.Add(inherited);
             var cells = new List<Tuple<string, Border, TextBlock>>();
             Action paint = () =>
@@ -447,7 +447,7 @@ namespace Pckit
             for (int i = 0; i < opts.Length; i++)
             {
                 var o = opts[i];
-                var tb = new TextBlock { Text = o.Item2, FontSize = 12.5, Margin = new Thickness(12, 5, 12, 6) };
+                var tb = new TextBlock { Text = o.Item2, FontSize = 13, Margin = new Thickness(12, 5, 12, 6) };
                 var b = new Border
                 {
                     Child = tb, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Margin = new Thickness(i == 0 ? 0 : -1, 0, 0, 0),

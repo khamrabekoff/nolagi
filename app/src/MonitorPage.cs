@@ -64,7 +64,7 @@ namespace Pckit
             for (int i = 0; i < 8; i++)
             {
                 var c = new StackPanel { Margin = new Thickness(0, 6, 12, 6) };
-                c.Children.Add(new TextBlock { Text = cells[i, 1], FontSize = 12, Foreground = Res("Mut") });
+                c.Children.Add(new TextBlock { Text = cells[i, 1], FontSize = 13, Foreground = Res("Mut") });
                 var v = new TextBlock { Text = "—", FontSize = 18, FontWeight = FontWeights.SemiBold };
                 c.Children.Add(v);
                 mGpuVals[cells[i, 0]] = v;
@@ -72,7 +72,7 @@ namespace Pckit
                 grid.Children.Add(c);
             }
             gsp.Children.Add(grid);
-            var tempHead = new TextBlock { Text = "Температура за минуту", FontSize = 12, Foreground = Res("Mut"), Margin = new Thickness(0, 8, 0, 4) };
+            var tempHead = new TextBlock { Text = "Температура за минуту", FontSize = 13, Foreground = Res("Mut"), Margin = new Thickness(0, 8, 0, 4) };
             gsp.Children.Add(tempHead);
             sTemp = new Spark { Max = 100 };
             gsp.Children.Add(SparkBox(sTemp, "Bad", 54));
@@ -102,11 +102,11 @@ namespace Pckit
             outer.Children.Add(new TextBlock
             {
                 Text = "Температуру процессора Nolagi не показывает: для неё нужен драйвер ядра, а Nolagi принципиально их не ставит (FACEIT и античиты относятся к таким драйверам с подозрением). Для температуры процессора используйте HWiNFO.",
-                FontSize = 12, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 14, 12, 4)
+                FontSize = 13, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 14, 12, 4)
             });
 
             var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = outer };
-            SetPage(PageFrame("Мониторинг", "Видеокарта, процессор и память в реальном времени. Работает, только пока открыта эта вкладка.", sv));
+            SetPage(PageFrame("Мониторинг", "Видеокарта, процессор и память в реальном времени. Работает, пока открыт этот экран.", sv));
 
             mon = new LiveMonitor();
             mon.Start();
@@ -250,7 +250,7 @@ namespace Pckit
             sp.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = Res("Mut") });
             big = new TextBlock { Text = "…", FontSize = 30, FontWeight = FontWeights.SemiBold };
             sp.Children.Add(big);
-            sub = new TextBlock { Text = " ", FontSize = 12, Foreground = Res("Mut"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) };
+            sub = new TextBlock { Text = " ", FontSize = 13, Foreground = Res("Mut"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) };
             sp.Children.Add(sub);
             spark = new Spark();
             sp.Children.Add(SparkBox(spark, color, 44));
@@ -292,7 +292,7 @@ namespace Pckit
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var track = new Border { Background = Res("Bg"), CornerRadius = new CornerRadius(4) };
             var fill = new Border { CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Bottom, Height = 2, Background = Res("Ok") };
-            var lbl = new TextBlock { FontSize = 11, Foreground = Res("Mut"), HorizontalAlignment = HorizontalAlignment.Center, Text = "0" };
+            var lbl = new TextBlock { FontSize = 13, Foreground = Res("Mut"), HorizontalAlignment = HorizontalAlignment.Center, Text = "0" };
             Grid.SetRow(lbl, 1);
             g.Children.Add(track); g.Children.Add(fill); g.Children.Add(lbl);
             g.ToolTip = "Поток " + (i + 1);

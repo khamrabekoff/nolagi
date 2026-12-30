@@ -313,17 +313,17 @@ function Get-PckitHealthReport {
                 'gamedvr.off' {
                     [void]$findings.Add((New-PckitFinding -Severity 'info' -Title 'Game DVR записывает игру в фоне' `
                                 -Detail 'Фоновая запись забирает диск и память, иногда съедает 1–3% fps.' `
-                                -FixAction 'gamedvr.off' -Hint 'Можно отключить во разделе «Настройки».'))
+                                -FixAction 'gamedvr.off' -Hint 'Можно отключить в «Оптимизации».'))
                 }
                 'mouse.accel.off' {
                     [void]$findings.Add((New-PckitFinding -Severity 'info' -Title 'Включено ускорение мыши' `
                                 -Detail 'Прицел «догоняет» движение: аим менее предсказуем. На fps не влияет.' `
-                                -FixAction 'mouse.accel.off' -Hint 'Отключается во разделе «Настройки».'))
+                                -FixAction 'mouse.accel.off' -Hint 'Отключается в «Оптимизации».'))
                 }
                 'mmcss.games' {
                     [void]$findings.Add((New-PckitFinding -Severity 'info' -Title 'Приоритет игр в планировщике не настроен' `
                                 -Detail 'Игра конкурирует с фоновыми задачами за процессор.' `
-                                -FixAction 'mmcss.games' -Hint 'Настраивается во разделе «Настройки».'))
+                                -FixAction 'mmcss.games' -Hint 'Настраивается в «Оптимизации».'))
                 }
             }
         }
@@ -347,7 +347,7 @@ function Get-PckitHealthReport {
                 $names = (@($oldDrv | ForEach-Object { $_.Title } | Select-Object -Unique) | Select-Object -First 4) -join ', '
                 [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('Старые версии драйверов: {0} шт., {1:N0} МБ' -f $oldDrv.Count, $oldMb) `
                             -Detail ('Заменены более новыми и не используются: {0}.' -f $names) `
-                            -Hint 'Можно удалить: «Чистка» → «Старые версии драйверов». Новейшие и используемые версии останутся.' -Link 'pckit:clean'))
+                            -Hint 'Можно удалить: «Очистка» → «Старые версии драйверов». Новейшие и используемые версии останутся.' -Link 'pckit:clean'))
             }
         } catch { }
     }
@@ -398,7 +398,7 @@ function Get-PckitHealthReport {
     if ($tempMb -gt 5120) {
         [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('Временных файлов на {0:N1} ГБ' -f ($tempMb / 1024)) `
                     -Detail 'Их можно удалить: место освободится, системе станет легче.' `
-                    -Hint 'Удаляется в разделе «Чистка».' -Link 'pckit:clean'))
+                    -Hint 'Удаляется в «Очистке».' -Link 'pckit:clean'))
     }
 
     # ---- Автозагрузка
@@ -458,9 +458,9 @@ function Get-PckitHealthReport {
     $journal = Read-PckitJournal
     $journalCount = Get-PckitJournalCount -Journal $journal
     if ($journalCount -gt 0) {
-        [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('В журнале {0} изменений — их можно отменить' -f $journalCount) `
+        [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('Nolagi меняла настройки: {0}. Их можно вернуть' -f $journalCount) `
                     -Detail $(try { 'Первое изменение: {0:dd.MM.yyyy}.' -f [datetime](Get-PckitFirstVisibleDate $journal) } catch { '' }) `
-                    -Hint 'Вкладка «Откат»: можно вернуть всё или по одной настройке.' -Link 'pckit:undo'))
+                    -Hint 'В «Истории» можно вернуть всё или по одной настройке.' -Link 'pckit:undo'))
     }
 
     $bad = @($findings | Where-Object { $_.Severity -eq 'bad' }).Count
@@ -540,7 +540,7 @@ function Save-PckitHealthReport {
 
         if ($Report.JournalCount -gt 0) {
             [void]$sb.AppendLine('<h2>Журнал изменений</h2>')
-            [void]$sb.AppendLine(('<p class="muted">записей: {0}, от {1}. Откат — кнопка «Отменить всё» во вкладке «История и отмена».</p>' -f $Report.JournalCount, $Report.JournalAge))
+            [void]$sb.AppendLine(('<p class="muted">записей: {0}, от {1}. Вернуть можно в «Истории».</p>' -f $Report.JournalCount, $Report.JournalAge))
         }
 
         [void]$sb.AppendLine('</body></html>')
@@ -580,7 +580,7 @@ function Save-PckitHealthReport {
     if ($Report.JournalCount -gt 0) {
         [void]$lines.Add('ЖУРНАЛ ИЗМЕНЕНИЙ')
         [void]$lines.Add(('  записей: {0} (от {1})' -f $Report.JournalCount, $Report.JournalAge))
-        [void]$lines.Add('  откат: кнопка «Отменить всё» или pckit.ps1 undo -Run')
+        [void]$lines.Add('  вернуть: «История», «Вернуть всё» или pckit.ps1 undo -Run')
     }
 
     [IO.File]::WriteAllText($file, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))

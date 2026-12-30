@@ -65,6 +65,7 @@ function Get-PckitRequiresText {
 function Get-PckitSmartAdvice {
     param($Action, $Hw)
 
+    if ($Action.retired) { return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = 'больше не предлагается' } }
     if ($Action.myth) { return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = 'миф: не применяется' } }
     if (-not (Test-PckitActionSupported -Action $Action)) {
         return [pscustomobject]@{ Applicable = $false; Recommended = $false; Reason = 'не для этой версии Windows' }
@@ -139,7 +140,7 @@ function Get-PckitSmartVerdict {
         if ($avg -le -3 -or $low -le -5) {
             $score -= 3
             $suggestUndo = $true
-            [void]$lines.Add('Один из показателей снизился. Повторите тот же маршрут и проверьте результат после отката.')
+            [void]$lines.Add('Один из показателей снизился. Повторите тот же маршрут и проверьте результат, когда вернёте настройку.')
         } elseif ($avg -ge 3 -or $low -ge 5) {
             $score += 2
         } else {
@@ -263,7 +264,7 @@ function Get-PckitSmartFindings {
     if ($Hw.RamType -and $Hw.RamMhz -and $jedec.ContainsKey($Hw.RamType) -and $Hw.RamMhz -le $jedec[$Hw.RamType]) {
         [void]$f.Add((New-PckitFinding -Severity 'warn' -Title ('Память работает на {0} МГц — похоже, XMP/EXPO выключен' -f $Hw.RamMhz) `
                     -Detail ('Для {0} это базовая частота (норма без XMP). Большинство игровых планок умеют больше; в CS2 частота памяти напрямую влияет на 1% low.' -f $Hw.RamType) `
-                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). Где это искать на вашей плате, подскажет вкладка «Проверка», раздел «BIOS».' -Link 'pckit:bios'))
+                    -Hint 'В BIOS включите профиль XMP (Intel) или DOCP/EXPO (AMD). Где это искать на вашей плате, подскажет раздел «Компьютер», «Ремонт».' -Link 'pckit:bios'))
     }
     if ($Hw.RamGb -and $Hw.RamGb -lt 16) {
         [void]$f.Add((New-PckitFinding -Severity 'info' -Title ('Памяти {0} ГБ' -f $Hw.RamGb) `
@@ -287,7 +288,7 @@ function Get-PckitSmartFindings {
         if (-not $pref.Exists -or (Get-PckitKvValue -Text ([string]$pref.Value) -Key 'GpuPreference') -ne '2') {
             [void]$f.Add((New-PckitFinding -Severity 'warn' -Title 'CS2 не закреплена за мощной видеокартой' `
                         -Detail 'У вас две видеокарты; Windows может запустить игру на встроенной.' `
-                        -FixAction 'gpu.cs2.highperf' -Hint 'Включается в разделе «Настройки» → «CS2 всегда на мощной видеокарте».'))
+                        -FixAction 'gpu.cs2.highperf' -Hint 'Включается в «Оптимизации»: «CS2 всегда на мощной видеокарте».'))
         }
     }
 

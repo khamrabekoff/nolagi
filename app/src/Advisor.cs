@@ -60,15 +60,14 @@ namespace Pckit
 
         void AdvisorSettings(string filter, string query)
         {
-            curSection = filter;
-            navSet.IsChecked = true;
-            search.Text = query;
-            ApplyFilter();
+            optPicked = true;   // пришли за конкретной настройкой: остальное не отмечаем
+            optAll = true; optFilter = filter; optQuery = query;
+            if (navSet.IsChecked == true) ShowSettings(); else navSet.IsChecked = true;
         }
 
         void ShowAdvisor()
         {
-            var outer = new StackPanel { MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
+            var outer = new StackPanel { MaxWidth = PageWidth, HorizontalAlignment = HorizontalAlignment.Left };
             var controls = new StackPanel();
             controls.Children.Add(T("Что хотите исправить?", 18, "Txt", FontWeights.SemiBold));
             controls.Children.Add(T("Например, «CS2 идёт рывками» или «Как вернуть настройки?»", 13, "Mut"));
@@ -147,7 +146,7 @@ namespace Pckit
                 add("Проверить задержку сети", (J.B(hw, "wifi") && !J.B(hw, "wired") ? "Сейчас используется Wi-Fi. Если возможно, повторите игру по кабелю. " : "")
                     + "Сравните пинг и потери пакетов на одном сервере. Замер DNS показывает время поиска адреса и не предсказывает пинг в матче.", "Проверка сети", () => navCheck.IsChecked = true);
             else if (topic == "disk")
-                add("Освободить место", "Посмотрите объём по категориям. Удалённые файлы не возвращаются через откат. После удаления кэша шейдеров игра может временно подтормаживать.", "Посмотреть категории", () => navClean.IsChecked = true);
+                add("Освободить место", "Посмотрите объём по категориям. Удалённые файлы вернуть нельзя. После удаления кэша шейдеров игра может временно подтормаживать.", "Посмотреть категории", () => navClean.IsChecked = true);
             else if (topic == "monitor")
                 add("Проверить нагрузку", "Сравните загрузку и частоты во время игры и в момент просадки. Одна высокая температура сама по себе не доказывает перегрев.", "Мониторинг", () => navMon.IsChecked = true);
             else if (topic == "game")
@@ -155,7 +154,7 @@ namespace Pckit
             else if (topic == "startup")
                 add("Проверить запуск Windows", "Начните с одной ненужной программы, которая запускается при входе. После перезагрузки сравните время до готовности рабочего стола.", "Автозагрузка", () => navStart.IsChecked = true);
             else if (topic == "unknown")
-                add("Уточните задачу", "Я разбираю вопросы о плавности, сети, диске, нагреве, автозагрузке, обновлениях и откате. Можно также ввести название настройки.", null, null);
+                add("Уточните задачу", "Я разбираю вопросы о плавности, сети, диске, нагреве, автозагрузке, обновлениях и о том, как вернуть настройки. Можно также ввести название настройки.", null, null);
             else
             {
                 if (topic != "health")
@@ -185,7 +184,7 @@ namespace Pckit
                 if (topic == "undo")
                 {
                     int count = items.Count(i => i.Undoable);
-                    add("История и откат", "Настроек с записью в журнале · " + count + ". Сначала проверьте последние изменения. Откат может заменить значения, изменённые вручную.", "Посмотреть историю", () => navUndo.IsChecked = true);
+                    add("Верните последние изменения", "Настроек, которые можно вернуть: " + count + ". Начните с последних. То, что вы потом меняли сами, останется как есть.", "Посмотреть историю", () => navUndo.IsChecked = true);
                 }
                 if (topic == "plan")
                 {
@@ -193,7 +192,7 @@ namespace Pckit
                     add(rec.Count == 0 ? "Новых рекомендаций нет" : "Подходит вашему ПК · " + rec.Count,
                         rec.Count == 0 ? "Не нужно включать все пункты каталога. Если система работает хорошо, оставьте её как есть."
                         : string.Join("\n", rec.Take(3).Select(i => i.Title + " — " + J.S(i.Data, "reason"))),
-                        "Посмотреть рекомендации", rec.Count == 0 ? null : new Action(() => AdvisorSettings(SuggestedFilter, "")));
+                        "Посмотреть рекомендации", rec.Count == 0 ? null : new Action(ShowForYou));
                     var partial = items.Where(i => VisibleInMode(i) && i.Status == "partial").ToList();
                     if (partial.Count > 0) add("Частично применено · " + partial.Count,
                         "Первый пункт · " + partial[0].Title + "\n" + J.S(partial[0].Data, "checkDetail") + "\nСначала проверьте состояние после перезагрузки.",

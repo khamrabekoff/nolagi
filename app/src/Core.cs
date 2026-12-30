@@ -275,7 +275,7 @@ namespace Pckit
                         try { p.Kill(); } catch (InvalidOperationException) { if (p.HasExited) break; throw; }
                         p.WaitForExit(5000);
                         throw new BridgeException(writing
-                            ? "Операция остановлена. Часть изменений могла сохраниться. Проверьте журнал перед повтором. Системные службы могут ещё работать."
+                            ? "Операция остановлена. Часть изменений могла сохраниться. Проверьте «Историю» перед повтором. Системные службы могут ещё работать."
                             : "Проверка не ответила вовремя. Настройки не менялись. Повторите проверку.", "timeout");
                     }
                     // Дочерняя служба может удерживать дескриптор канала даже после выхода PowerShell.
@@ -287,7 +287,7 @@ namespace Pckit
                 {
                     string e = err.ToString().Trim();
                     Log.Write("bridge", "нет результата. " + e);
-                    throw new Exception(e.Length > 0 ? e : "Проверка не ответила. Возможно, антивирус заблокировал PowerShell. Подробности — в журнале программы.");
+                    throw new Exception(e.Length > 0 ? e : "Проверка не ответила. Возможно, антивирус заблокировал PowerShell. Подробности в журнале: «Параметры», «Папка с журналом».");
                 }
                 return result;
             }
@@ -299,7 +299,10 @@ namespace Pckit
         public string Id = "";
         public string Nick = "";
         public volatile bool Consent;
-        public bool Asked;
+        public bool Asked;                                   // приветствие показано
+        public bool ConsentAsked, Useful, AutostartAsked;    // спросили о статистике; уже был полезный результат; предлагали автозапуск
+        public string Concern = "";                          // ответ на «Что вас беспокоит?»: stutter / fps / ping, с ПК не уходит
+        public double RebootFor;                             // при каком включении ПК изменили то, что ждёт перезагрузки
         public List<int> SeenNews = new List<int>();
         public bool OverlayOn;
         public int OverlayCorner = 1;   // 0 слева сверху, 1 справа сверху, 2 слева снизу, 3 справа снизу
@@ -337,6 +340,15 @@ namespace Pckit
                 { "at", DateTime.Now.ToString("dd.MM.yyyy HH:mm") }, { "command", command }, { "rows", rows }
             });
             if (Changes.Count > 30) Changes.RemoveRange(30, Changes.Count - 30);
+        }
+
+        /// То, что вернуть нельзя: очистка, удалённые приложения. В истории показываем отдельной подписью.
+        public void RecordNote(string command, string title, IEnumerable<string> names)
+        {
+            var rows = names.Select(n => new KeyValuePair<string, bool>(n, true)).ToList();
+            if (rows.Count == 0) return;
+            RecordChanges(command, rows);
+            Changes[0]["title"] = title;
         }
 
         public bool TrayHintShown;
@@ -389,6 +401,10 @@ namespace Pckit
                 {
                     var d = J.Parse(File.ReadAllText(FilePath, Encoding.UTF8));
                     s.Id = J.S(d, "id"); s.Nick = J.S(d, "nick"); s.Consent = J.B(d, "consent"); s.Asked = J.B(d, "asked");
+                    // до 3.0 о статистике спрашивали в приветствии: ответившим второй вопрос не нужен
+                    s.ConsentAsked = J.Get(d, "consentAsked") == null ? s.Asked : J.B(d, "consentAsked");
+                    s.Useful = J.B(d, "useful"); s.AutostartAsked = J.B(d, "autostartAsked");
+                    s.Concern = J.S(d, "concern"); s.RebootFor = J.N(d, "rebootFor");
                     s.OverlayOn = J.B(d, "overlay");
                     if (J.Get(d, "overlayCorner") != null) s.OverlayCorner = Math.Max(0, Math.Min(3, (int)J.N(d, "overlayCorner")));
                     s.Changes = J.A(d, "changes").Take(30).ToList();
@@ -432,7 +448,7 @@ namespace Pckit
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
+                File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "consentAsked", ConsentAsked }, { "useful", Useful }, { "autostartAsked", AutostartAsked }, { "concern", Concern }, { "rebootFor", RebootFor }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
                     { "changes", Changes }, { "dark", Dark }, { "theme", ThemeMode }, { "autoUpdate", AutoUpdate }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
                     { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "lastVersion", LastVersion }, { "newsFrom", NewsFrom }, { "noticeAgain", NoticeAgain }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
                     { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
@@ -474,7 +490,7 @@ namespace Pckit
                 if (message.Length == 0) message = "Часть изменений не подтверждена. Проверьте состояние после перезагрузки.";
             }
             else if (cmd == "undo" && J.B(row, "undoable"))
-                message = "В журнале остались изменения этой настройки.";
+                message = "Часть изменений этой настройки ещё не вернули.";
             else return true;
             return false;
         }

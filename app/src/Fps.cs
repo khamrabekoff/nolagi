@@ -76,7 +76,7 @@ namespace Pckit
             {
                 var c = new StackPanel();
                 c.Children.Add(T("CS2 не найдена в библиотеках Steam.", 15, "Txt", FontWeights.SemiBold));
-                c.Children.Add(T("Если игра установлена — запустите её один раз через Steam и откройте вкладку снова.", 13.5, "Mut"));
+                c.Children.Add(T("Если игра установлена — запустите её один раз через Steam и вернитесь сюда.", 13.5, "Mut"));
                 sp.Children.Add(Card(c));
             }
 
@@ -95,7 +95,7 @@ namespace Pckit
                 bool choose = J.B(bench, "chooseAccount");
                 var t = T(choose ? "Найдено несколько профилей Steam. Вы сможете выбрать, для какого включить запись консоли CS2." : cd == null
                     ? "Сначала запустите CS2 хотя бы раз через Steam — тогда Nolagi сможет включить запись консоли."
-                    : "Чтобы Nolagi сам забирал результат, включите запись консоли CS2 (параметр запуска -condebug, на FPS не влияет). Если Steam открыт, Nolagi предложит закрыть его и потом запустит снова.", 13.5, "Mut");
+                    : "Чтобы Nolagi сама забирала результат, включите запись консоли CS2 (параметр запуска -condebug, на FPS не влияет). Если Steam открыт, Nolagi предложит закрыть его и потом запустит снова.", 13.5, "Mut");
                 t.Margin = new Thickness(0, 6, 0, 12);
                 c.Children.Add(t);
                 if (cd != null || choose)
@@ -183,7 +183,7 @@ namespace Pckit
         static FrameworkElement Metric(string label, double value, double? before)
         {
             var sp = new StackPanel { Margin = new Thickness(0, 0, 34, 0) };
-            sp.Children.Add(new TextBlock { Text = label, FontSize = 12.5, Foreground = Res("Mut") });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 13, Foreground = Res("Mut") });
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(new TextBlock { Text = value.ToString("0", CultureInfo.InvariantCulture), FontSize = 32, FontWeight = FontWeights.SemiBold });
             if (before.HasValue && before.Value > 0)
@@ -254,9 +254,20 @@ namespace Pckit
             };
         }
 
+        /// Ширина страницы одна на всех экранах и не прыгает, когда появляется полоса прокрутки: место под неё занято всегда.
+        static void FitWidth(FrameworkElement host, FrameworkElement el)
+        {
+            if (el == null) return;
+            double max = double.IsInfinity(el.MaxWidth) ? PageWidth : el.MaxWidth;
+            el.HorizontalAlignment = HorizontalAlignment.Left;
+            host.SizeChanged += (s, e) => el.Width = Math.Min(max, Math.Max(0, host.ActualWidth - 21));
+        }
+
         static ScrollViewer Scroll(UIElement content)
         {
-            return new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0) };
+            var sv = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0), Focusable = false };
+            FitWidth(sv, content as FrameworkElement);
+            return sv;
         }
     }
 }

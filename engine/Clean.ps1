@@ -282,7 +282,7 @@ function Get-PckitCleanTargets {
     $windowsOld = Join-Path $env:SystemDrive 'Windows.old'
     if (Test-Path -LiteralPath $windowsOld) {
         & $add 'windows.old' 'Система' 'Предыдущая установка Windows (Windows.old)' `
-            'Копия прошлой Windows после обновления. Удалить: Параметры → Система → Память → Временные файлы → «Предыдущие установки Windows». После удаления откат на прошлую версию невозможен.' `
+            'Копия прошлой Windows после обновления. Удалить: Параметры → Система → Память → Временные файлы → «Предыдущие установки Windows». После удаления вернуться на прошлую версию нельзя.' `
             @($windowsOld) 'medium' $true 'info' '' @() 'ms-settings:storagepolicies'
     }
 

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nolagi 3.0 — макеты</title>
+<style>
+:root{--bg:#F3F3F3;--card:#FFF;--line:#E5E5E5;--txt:#1A1A1A;--mut:#616161;--acc:#0067C0;--fill:#0067C0;--fillh:#1975C5;--onfill:#FFF;--accs:#E5F0FA;--ok:#0F7B0F;--oks:#DFF6DD;--bad:#C42B1C;--bads:#FDE7E9;--warn:#9D5D00;--warns:#FFF4CE;--ctl:#8A8A8A;--shade:rgba(0,0,0,.36)}
+.dark{--bg:#10151D;--card:#1B2330;--line:#3D4B60;--txt:#F1F5FB;--mut:#B5C2D5;--acc:#84C8FF;--fill:#0067C0;--fillh:#1975C5;--accs:#183952;--ok:#88E5AD;--oks:#16382E;--bad:#FFA097;--bads:#49272C;--warn:#FFD189;--warns:#433321;--ctl:#8494AB;--shade:rgba(0,0,0,.6)}
+*{box-sizing:border-box}
+body{margin:0;background:#D9DCE1;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#1A1A1A;min-height:100vh}
+button,input,select{font:inherit;color:inherit}
+h1,h2,h3,p,ul{margin:0;padding:0}
+/* полоса просмотра: не часть программы */
+.bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:12px 20px;background:#20242B;color:#E8EAEE;font-size:13px}
+.bar b{font-weight:600}.bar label{display:flex;gap:7px;align-items:center}
+.bar select{background:#2F353F;color:#fff;border:1px solid #59616E;border-radius:6px;padding:5px 8px}
+.bar span{color:#B9BFC9}
+.stage{display:flex;justify-content:center;padding:24px 16px 48px;overflow-x:auto}
+/* окно */
+.win{position:relative;flex:none;width:1180px;height:740px;background:var(--bg);color:var(--txt);border:1px solid #A9AEB6;border-radius:9px;overflow:hidden;box-shadow:0 14px 44px rgba(20,28,40,.26);display:flex;flex-direction:column}
+.win.small{width:900px;height:600px}
+.tb{height:32px;flex:none;display:flex;align-items:center;padding-left:12px;gap:8px;font-size:12px}
+.tb i{margin-left:auto;font-style:normal;display:flex}.tb i s{width:46px;height:32px;display:grid;place-items:center;text-decoration:none;font:10px "Segoe MDL2 Assets"}
+.shell{flex:1;min-height:0;display:flex}
+.nav{width:212px;flex:none;padding:10px 10px 14px;display:flex;flex-direction:column;gap:3px}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 10px 16px;font-size:18px;font-weight:600}
+.nav button{position:relative;display:flex;align-items:center;gap:13px;width:100%;height:40px;padding:0 12px;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
+.nav button:hover{background:var(--line)}
+.nav button[aria-current=page]{background:var(--accs)}
+.nav button[aria-current=page]:before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:2px;background:var(--acc)}
+.nav .sp{flex:1}
+.ic{font:17px/1 "Segoe MDL2 Assets","Segoe Fluent Icons";flex:none}
+.main{flex:1;min-width:0;overflow-y:auto;padding:10px 26px 28px 18px;scrollbar-width:thin}
+.main>.in{max-width:860px}
+h1{font-size:24px;font-weight:600;line-height:1.25;margin:0 0 16px}
+h2{font-size:20px;font-weight:600;line-height:1.3}
+h3{font-size:15px;font-weight:600}
+.mut{color:var(--mut)}.s{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-bottom:12px}
+.hero{display:grid;grid-template-columns:48px 1fr;gap:18px;padding:24px}
+.hero .dot{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:21px;background:var(--accs);color:var(--acc)}
+.hero.ok .dot{background:var(--oks);color:var(--ok)}.hero.warn .dot{background:var(--warns);color:var(--warn)}.hero.bad .dot{background:var(--bads);color:var(--bad)}
+.hero p{margin:5px 0 16px;color:var(--mut);max-width:62ch}
+.row{display:flex;align-items:center;gap:16px}.row>.g{flex:1;min-width:0}
+.list>.row+.row,.list>details+details{border-top:1px solid var(--line)}.list>.row{padding:12px 0}.list>.row:first-of-type{padding-top:6px}.list>.row:last-child{padding-bottom:0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.b{min-height:34px;padding:6px 15px;border:1px solid var(--line);border-radius:6px;background:var(--card);cursor:pointer;white-space:nowrap}
+.b:hover{border-color:var(--ctl)}
+.b.p{background:var(--fill);border-color:var(--fill);color:var(--onfill);font-weight:600}.b.p:hover{background:var(--fillh)}
+.b.d{color:var(--bad)}
+.b:disabled{opacity:.5;cursor:default}
+.l{border:0;background:none;color:var(--acc);padding:4px 0;cursor:pointer;text-align:left}.l:hover{text-decoration:underline}
+.pill{display:inline-block;padding:1px 9px;border-radius:10px;font-size:13px;background:var(--bg);color:var(--mut);white-space:nowrap}
+.pill.a{background:var(--accs);color:var(--acc)}.pill.ok{background:var(--oks);color:var(--ok)}.pill.w{background:var(--warns);color:var(--warn)}.pill.b_{background:var(--bads);color:var(--bad)}
+.tabs{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;background:none;padding:8px 13px 10px;cursor:pointer;border-bottom:3px solid transparent;color:var(--mut);white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--txt);font-weight:600;border-color:var(--acc)}
+:focus-visible{outline:2px solid var(--txt);outline-offset:2px}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;accent-color:var(--fill);flex:none;margin:0}
+.set{border-top:1px solid var(--line)}.set:first-child{border:0}
+.set>div{display:flex;gap:14px;align-items:flex-start;padding:13px 0}
+.set input{margin-top:2px}
+.set .more{padding:0 0 14px 32px;display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:13px}.set .more dt{color:var(--mut)}.set .more dd{margin:0}
+details summary{cursor:pointer;padding:3px 0}
+.foot{position:sticky;bottom:-28px;margin:0 0 -28px;padding:12px 0 16px;background:var(--bg)}
+.foot .card{margin:0;padding:12px 16px}
+.over{position:absolute;inset:32px 0 0;background:var(--shade);display:grid;place-items:center;padding:20px;z-index:5}
+.dlg{width:540px;max-width:100%;max-height:100%;overflow:auto;background:var(--card);border-radius:10px;padding:24px 26px;border:1px solid var(--line)}
+.dlg h2{margin-bottom:8px}.dlg .btns{justify-content:flex-end;margin-top:22px}
+.dlg ul{list-style:none;margin:14px 0 0}.dlg li{padding:9px 0;border-top:1px solid var(--line);display:flex;gap:12px}.dlg li:first-child{border:0}
+.first{flex:1;display:grid;place-items:center;padding:24px;overflow:auto}
+.first>div{width:560px;max-width:100%}
+.first h1{font-size:26px;margin:20px 0 6px}
+.facts{margin:24px 0 28px;display:grid;gap:16px}.facts>div{display:grid;grid-template-columns:28px 1fr;gap:12px}.facts .ic{color:var(--acc);margin-top:3px}
+.opt{display:grid;gap:8px;margin:20px 0 24px}
+.opt label{display:flex;gap:14px;align-items:center;padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+.opt label:has(:checked){border-color:var(--acc);background:var(--accs)}
+.prog{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:22px 0 18px}.prog i{display:block;height:100%;width:55%;background:var(--acc)}
+.steps{list-style:none;display:grid;gap:9px}.steps li{display:flex;gap:12px;align-items:center}
+.num{display:flex;gap:40px;margin:14px 0}.num b{display:block;font-size:28px;font-weight:600;line-height:1.2}
+.toast{position:absolute;right:22px;bottom:22px;z-index:6;display:flex;gap:16px;align-items:center;background:var(--card);border:1px solid var(--ctl);border-radius:8px;padding:12px 16px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+pre{white-space:pre-wrap;margin:12px 0 0;padding:12px 14px;border-radius:6px;background:var(--bg);font:13px/1.5 Consolas,monospace;max-height:190px;overflow:auto}
+.search{width:300px;max-width:100%;height:36px;padding:0 12px;border:1px solid var(--ctl);border-radius:6px;background:var(--card)}
+@media(prefers-reduced-motion:no-preference){.toast,.dlg{animation:in .16s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>Макеты Nolagi 3.0</b>
+  <label>Экран <select id="go"></select></label>
+  <label>Главная показывает <select id="st"></select></label>
+  <label>Тема <select id="th"><option value="">Светлая</option><option value="dark">Тёмная</option></select></label>
+  <label>Окно <select id="sz"><option value="">Обычное</option><option value="small">Минимальное 900×600</option></select></label>
+  <span>Данные вымышленные. Кнопки внутри окна работают.</span>
+</div>
+<div class="stage"><div class="win" id="win"></div></div>
+<script>
+const $=s=>document.querySelector(s), win=$('#win');
+const I={home:'\uE80F',game:'\uE7FC',opt:'\uE9E9',pc:'\uE977',hist:'\uE81C',help:'\uE897',set:'\uE713',ok:'\uE73E',warn:'\uE7BA',bolt:'\uE945',re:'\uE777',mon:'\uE7F4',lock:'\uE72E',undo:'\uE7A7',eye:'\uE7B3',err:'\uE783',chart:'\uE9D2'};
+const ic=(n,c='')=>`<span class="ic" aria-hidden="true" ${c&&`style="color:var(--${c})"`}>${I[n]}</span>`;
+const logo=n=>`<svg width="${n}" height="${n}" viewBox="0 0 120 120" aria-hidden="true"><rect width="120" height="120" rx="28" fill="#111827"/><path d="M32,92 L32,28 L66,60 L52,64 L88,92 L88,28" fill="none" stroke="#38BDF8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const btn=(t,a,k='')=>`<button class="b ${k}" data-a="${a}">${t}</button>`;
+const link=(t,a)=>`<button class="l" data-a="${a}">${t}</button>`;
+
+const S={page:'welcome',home:'finding',tab:{game:0,pc:0},all:false,dlg:'',toast:'',open:{},sel:{power:1,dvr:1,gpu:1}};
+const PAGES={welcome:'1. Приветствие',ask:'2. Что беспокоит',scan:'3. Проверка',home:'4. Главная',game:'Игры',opt:'Оптимизация',pc:'Компьютер',hist:'История',help:'Помощь',set:'Параметры',safe:'Восстановление запуска'};
+const HOME={
+ broken:['warn','undo','Прошлая операция не закончилась','Компьютер выключился, пока Nolagi меняла настройки. Готово 2 из 3. Можно закончить или вернуть всё как было.',[['Вернуть как было','toast:Вернули 2 настройки'],['Закончить','toast:Готово: 3 из 3']]],
+ reboot:['','re','Перезагрузите компьютер','Две настройки уже записаны, но начнут работать после перезагрузки.',[['Перезагрузить…','dlg:reboot'],['Позже','toast:Напомним на Главной']]],
+ failed:['warn','err','Не удалось проверить диск и драйвер','Windows не ответила вовремя. Остальное проверено, на компьютере ничего не изменилось.',[['Повторить проверку','page:scan'],['Подробности','page:pc']]],
+ finding:['warn','mon','Монитор работает на 60 Гц, а умеет 165','Игра выглядит менее плавной, чем может. Частота меняется в Параметрах Windows за минуту.',[['Открыть настройки экрана','toast:Открылись бы Параметры Windows'],['Как это сделать','page:help']]],
+ match:['warn','chart','Прошлую игру тормозил Chrome','В CS2 было 7 фризов, в 4 из них Chrome сильно занимал процессор. Скорее всего, дело в нём.',[['Закрывать Chrome на время игры','toast:Chrome добавлен в игровой режим'],['Посмотреть разбор','page:game']]],
+ settings:['','bolt','Есть 3 настройки для игр','Они подходят этому компьютеру. Сначала покажем, что изменится.',[['Посмотреть настройки','page:opt']]],
+ good:['ok','ok','Проблем не нашли','Монитор, память, диск и драйвер в порядке. Менять ничего не нужно.',[['Замерить FPS','tab:game:1']]]};
+const HN={broken:'Операция прервалась',reboot:'Нужна перезагрузка',failed:'Не удалось проверить',finding:'Важная находка',match:'Фризы в матче',settings:'Есть настройки',good:'Всё хорошо'};
+
+const SET=[
+ ['game','power','Процессор не снижает частоту в игре','FPS','Включает схему питания «Высокая производительность».','Компьютер расходует больше энергии в простое','не нужна'],
+ ['game','dvr','Windows не записывает игру в фоне','FPS','Выключает фоновую запись Xbox Game Bar.','Не получится сохранить последние минуты игры через Win+Alt+G','не нужна'],
+ ['game','gpu','CS2 запускается на мощной видеокарте','FPS','Закрепляет CS2 за дискретной видеокартой.','Нет, если компьютер включён в розетку','нужно перезапустить игру'],
+ ['conv','keys','Окно «Залипание клавиш» не появляется в игре','Удобство','Отключает вызов по пяти нажатиям Shift.','Функция понадобится — включите её в Параметрах Windows','не нужна'],
+ ['conv','ads','Windows не ставит рекламные приложения','Удобство','Запрещает установку предложенных приложений.','На FPS не влияет','не нужна']];
+const EXTRA=[
+ ['Мышь','mouse','Мышь без ускорения','Прицел','Курсор движется ровно за рукой. На FPS не влияет.','Первое время мышь ощущается непривычно','не нужна'],
+ ['Приватность','copilot','Copilot выключен','Приватность','Убирает Copilot из Windows.','На FPS не влияет','нужна'],
+ ['Приватность','loc','Windows не отслеживает местоположение','Приватность','Выключает службу геолокации.','Погода и карты не узнают, где вы','не нужна']];
+const setRow=x=>`<div class="set"><div><input type="checkbox" id="c_${x[1]}" data-c="${x[1]}" ${S.sel[x[1]]?'checked':''}><label class="g" style="flex:1" for="c_${x[1]}"><b style="font-weight:600">${x[2]}</b></label><span class="pill ${x[3]=='FPS'?'a':''}">${x[3]}</span><button class="l" aria-expanded="${!!S.open[x[1]]}" data-a="open:${x[1]}" style="padding:0;width:74px">${S.open[x[1]]?'Свернуть':'Подробнее'}</button></div>${S.open[x[1]]?`<dl class="more" style="margin:0"><dt>Что изменится</dt><dd>${x[4]}</dd><dt>На что обратить внимание</dt><dd>${x[5]}</dd><dt>Перезагрузка</dt><dd>${x[6]}</dd></dl>`:''}</div>`;
+
+const row=(t,d,b,p='')=>`<div class="row"><div class="g">${p}<b style="font-weight:600">${t}</b>${d?`<div class="mut s">${d}</div>`:''}</div>${b||''}</div>`;
+const tabs=(k,l)=>`<div class="tabs" role="tablist">${l.map((t,i)=>`<button role="tab" aria-selected="${S.tab[k]==i}" data-a="tab:${k}:${i}">${t}</button>`).join('')}</div>`;
+
+const V={
+ home(){const h=HOME[S.home];return `<h1>Главная</h1>
+  <section class="card hero ${h[0]}"><span class="dot ic" aria-hidden="true">${I[h[1]]}</span><div><h2>${h[2]}</h2><p>${h[3]}</p><div class="btns">${h[4].map((b,i)=>btn(b[0],b[1],i?'':'p')).join('')}</div></div></section>
+  ${S.home=='good'?'':`<section class="card list"><h3>Ещё нашли</h3>${row('На диске C: осталось 9 ГБ','Windows и играм нужно место для временных файлов',btn('Посмотреть, что занимает','tab:pc:1'))}${S.home=='settings'?'':row('Есть 3 настройки для игр','Подходят этому компьютеру',btn('Посмотреть','page:opt'))}</section>`}
+  <section class="card list">${row('Последняя игра: CS2, вчера, 40 минут','В среднем 268 FPS, 7 фризов',btn('Разбор','tab:game:0'))}${row('Последнее изменение: вчера, 18:40','Включили 2 настройки для CS2',btn('Вернуть','dlg:undo'))}</section>
+  <details class="card"><summary><b style="font-weight:600">Этот компьютер</b> <span class="mut">— Core i5-12400F, GeForce RTX 4060, 16 ГБ</span></summary><p class="mut" style="margin-top:10px">Драйвер 621.01 · память DDR4, 2666 МГц · SSD · монитор 60 Гц · интернет по кабелю · Windows 11, сборка 26300</p></details>`},
+ game(){const t=S.tab.game;return `<h1>Игры</h1>${tabs('game',['Разбор матча','Замер FPS','Игровой режим','Мониторинг'])}`+[
+  `<section class="card"><div class="mut s">Counter-Strike 2 · вчера, 18:45 · 40 минут</div><h2 style="margin-top:4px">Скорее всего, фризы из-за Chrome</h2><p class="mut" style="margin-top:4px">В 4 из 7 фризов он сильно занимал процессор. Это совпадение по времени, а не доказательство.</p>
+   <div class="num"><div><b>268</b><span class="mut">средний FPS</span></div><div><b>171</b><span class="mut" title="FPS в самые медленные моменты. Чем ближе к среднему, тем плавнее игра">в тяжёлые моменты (1% low)</span></div><div><b>7</b><span class="mut">фризов</span></div></div>
+   <svg viewBox="0 0 800 90" style="width:100%;display:block" role="img" aria-label="FPS по ходу игры, отмечено 7 фризов"><path d="M0 34 L40 28 L80 32 L95 68 L110 32 L180 26 L225 30 L238 74 L250 60 L262 30 L340 24 L400 28 L412 72 L424 28 L500 32 L518 62 L530 30 L600 24 L618 70 L630 27 L700 25 L714 64 L726 28 L800 31" fill="none" stroke="var(--acc)" stroke-width="2"/></svg>
+   <div class="btns" style="margin-top:16px">${btn('Закрывать Chrome на время игры','toast:Chrome добавлен в игровой режим. После 3 игр сравним','p')}${link('Все причины и время фризов','toast:Открылись бы подробности')}</div></section>
+   <section class="card list"><h3>Другие игры</h3>${row('CS2, 28 декабря','271 FPS, 2 фриза',btn('Открыть','toast:Открылся бы разбор'))}${row('Dota 2, 27 декабря','144 FPS, фризов нет',btn('Открыть','toast:Открылся бы разбор'))}</section>`,
+  `<section class="card"><h2>Проверьте, помогли ли настройки</h2><p class="mut" style="margin:5px 0 16px;max-width:62ch">Nolagi запустит карту с тестом в CS2 три раза до изменений и три раза после. Один заход занимает около 10 минут.</p>${btn('Начать первый замер','toast:Начался бы замер','p')}</section>
+   <section class="card list"><h3>Другие способы</h3>${row('Записать FPS в любой игре','Играйте 1–3 минуты в одном месте. Старт и стоп: Ctrl+F11',btn('Записать','toast:Началась бы запись'))}${row('Показывать FPS поверх игры','Ctrl+F12. В CS2 выберите режим «В окне на весь экран», иначе счётчик не виден',btn('Включить','toast:Счётчик включён'))}</section>
+   <section class="card"><h3>Прошлый результат</h3><p style="margin-top:6px"><span class="pill w">Непонятно</span> Средний FPS вырос на 5%, но в тяжёлые моменты прогоны сильно разошлись. Повторите замер.</p></section>`,
+  `<section class="card"><h2>Меньше лишнего, пока вы играете</h2><p class="mut" style="margin:5px 0 16px;max-width:62ch">При запуске игры Nolagi закроет выбранные программы, а после игры откроет их снова. Античит, Discord и лаунчеры не трогает.</p>${btn('Включить','dlg:auto','p')}</section><section class="card list"><h3>Что закрывать</h3>${row('Chrome','Мешал в 4 фризах вчера','<input type="checkbox" checked aria-label="Закрывать Chrome">')}${row('OneDrive','Загружает файлы в фоне','<input type="checkbox" aria-label="Закрывать OneDrive">')}</section>`,
+  `<section class="card"><h2>Сейчас всё спокойно</h2><div class="num"><div><b>54°</b><span class="mut">видеокарта</span></div><div><b>48°</b><span class="mut">процессор</span></div><div><b>9,2 из 16</b><span class="mut">ГБ памяти занято</span></div></div><p class="mut s">Обновляется, пока открыта эта вкладка.</p></section>`][t]},
+ opt(){const n=[...SET,...EXTRA].filter(x=>S.sel[x[1]]).length;return `<h1>Оптимизация</h1>
+  <div class="row" style="margin-bottom:16px;flex-wrap:wrap"><div class="tabs" role="tablist" style="margin:0;border:0"><button role="tab" aria-selected="${!S.all}" data-a="all:0">Для вас</button><button role="tab" aria-selected="${S.all}" data-a="all:1">Все настройки</button></div>${S.all?'<div class="g" style="text-align:right"><input class="search" placeholder="Найти настройку" aria-label="Найти настройку"></div>':''}</div>
+  <section class="card" style="padding-bottom:6px"><h3>Для игр</h3><p class="mut s">Подобрано под ваш компьютер. Прирост зависит от игры, проверьте его замером.</p>${SET.filter(x=>x[0]=='game').map(setRow).join('')}</section>
+  <section class="card" style="padding-bottom:6px"><h3>Удобство и Windows</h3><p class="mut s">На FPS почти не влияет. Отметьте, если нужно.</p>${SET.filter(x=>x[0]=='conv').map(setRow).join('')}</section>
+  ${S.all?['Мышь','Приватность'].map(g=>`<section class="card" style="padding-bottom:6px"><h3>${g}</h3>${EXTRA.filter(x=>x[0]==g).map(setRow).join('')}</section>`).join('')+`<p class="mut s" style="margin-bottom:12px">В макете показана часть списка.</p>`:''}
+  <div class="foot"><div class="card row"><div class="g">${n?`Выбрано: ${n}`:'Ничего не выбрано'}</div><button class="b p" data-a="dlg:apply" ${n?'':'disabled'}>Продолжить</button></div></div>`},
+ pc(){const t=S.tab.pc;return `<h1>Компьютер</h1>${tabs('pc',['Проверка','Очистка','Автозагрузка','Приложения','Ремонт'])}`+[
+  `<section class="card list">${row('Частота монитора','60 Гц, монитор умеет 165',btn('Открыть настройки экрана','toast:Открылись бы Параметры Windows','p'),'<span class="pill b_">Есть проблема</span> ')}${row('Место на диске C:','Осталось 9 ГБ из 476',btn('К очистке','tab:pc:1'),'<span class="pill w">Обратите внимание</span> ')}${row('Состояние диска','Windows не сообщила данные. Это не значит, что диск неисправен',btn('Повторить','page:scan'),'<span class="pill">Нет данных</span> ')}${row('Драйвер видеокарты','621.01, свежий','','<span class="pill ok">В порядке</span> ')}${row('Оперативная память','16 ГБ, 2666 МГц','','<span class="pill ok">В порядке</span> ')}</section>${link('Проверить заново','page:scan')}`,
+  `<section class="card list"><h3>Что можно удалить</h3>${row('Временные файлы','C:\\Users\\…\\AppData\\Local\\Temp. Файлы за последние сутки не трогаем','<span class="mut">2,1 ГБ</span>&nbsp;<input type="checkbox" checked aria-label="Временные файлы">')}${row('Кэш Chrome','Сайты один раз откроются чуть медленнее. Пароли и история останутся','<span class="mut">840 МБ</span>&nbsp;<input type="checkbox" checked aria-label="Кэш Chrome">')}${row('Кэш шейдеров','После очистки игра какое-то время может дёргаться','<span class="mut">1,4 ГБ</span>&nbsp;<input type="checkbox" aria-label="Кэш шейдеров">')}</section><div class="card row"><div class="g">Освободится 2,9 ГБ. <b style="font-weight:600">Вернуть удалённое нельзя.</b></div>${btn('Посмотреть и удалить','dlg:clean','p')}</div>`,
+  `<section class="card list"><h3>Запускаются вместе с Windows</h3>${row('Steam','Можно открыть вручную перед игрой','<input type="checkbox" checked aria-label="Steam">')}${row('Spotify','Не нужен до первого запуска','<input type="checkbox" checked aria-label="Spotify">')}${row('Звук Realtek','Лучше оставить: отвечает за звук','<input type="checkbox" checked aria-label="Realtek">')}</section>`,
+  `<section class="card list"><h3>Приложения, которые можно удалить</h3><p class="mut s">Nolagi не сможет вернуть удалённое приложение. Его можно снова скачать в Microsoft Store.</p>${row('Solitaire','Игра из комплекта Windows','<input type="checkbox" aria-label="Solitaire">')}${row('Clipchamp','Видеоредактор','<input type="checkbox" aria-label="Clipchamp">')}</section>`,
+  `<section class="card list"><h3>Если что-то сломалось</h3>${row('Игры или Windows вылетают','Windows проверит свои файлы. Займёт 10–30 минут',btn('Проверить файлы','toast:Началась бы проверка'))}${row('Пропал интернет','Сбросит настройки сети. Понадобится перезагрузка',btn('Сбросить сеть','toast:Спросили бы подтверждение'))}${row('Сайты открываются медленно','Сравним DNS-серверы. На пинг в игре не влияет',btn('Сравнить','toast:Начался бы замер DNS'))}${row('Настройки BIOS','Покажем, где они на вашей плате. Nolagi там ничего не меняет',btn('Показать','toast:Открылась бы подсказка'))}</section>`][t]},
+ hist(){return `<div class="row" style="margin-bottom:16px"><h1 class="g" style="margin:0">История</h1>${btn('Вернуть всё…','dlg:undoall','d')}</div>
+  <h3 style="margin:0 0 8px">Вчера</h3><section class="card list">${row('Включили 2 настройки для CS2','18:40 · работает',btn('Подробнее','toast:Раскрылся бы список')+btn('Вернуть','dlg:undo'))}${row('Удалили временные файлы, 2,1 ГБ','18:12 · вернуть нельзя',btn('Подробнее','toast:Раскрылся бы список'))}</section>
+  <h3 style="margin:18px 0 8px">26 декабря</h3><section class="card list">${row('Сменили схему питания','20:05 · потом её изменили не через Nolagi',btn('Подробнее','toast:Раскрылся бы список')+btn('Вернуть…','dlg:conflict'))}${row('Вернули 1 настройку','19:30 · ускорение мыши снова включено','')}</section>`},
+ help(){return `<h1>Помощь</h1><section class="card"><h2>Что случилось?</h2><div class="btns" style="margin-top:14px">${btn('Игра дёргается','tab:game:0')}${btn('Низкий FPS','page:opt')}${btn('Скачет пинг','toast:Открылась бы проверка сети')}${btn('Стало хуже после изменений','page:hist')}</div></section>
+  <section class="card list"><h3>Частые вопросы</h3>${['Можно ли вернуть всё как было?','Не забанят ли на FACEIT?','Как проверить, что файл Nolagi настоящий?','Почему настройка не дала прироста?','Мифы об ускорении Windows'].map(q=>`<details style="padding:10px 0"><summary>${q}</summary><p class="mut" style="padding-top:6px">Здесь короткий ответ в два-три предложения.</p></details>`).join('')}</section>
+  <section class="card row"><div class="g"><h3>Не помогло?</h3><p class="mut">Напишите автору. Отчёт о компьютере покажем до отправки.</p></div>${btn('Написать автору','dlg:report','p')}</section>`},
+ set(){const c=(t,d,on)=>`<label class="row" style="padding:10px 0"><span class="g">${t}${d?`<span class="mut s" style="display:block">${d}</span>`:''}</span><input type="checkbox" ${on?'checked':''}></label>`;return `<h1>Параметры</h1>
+  <section class="card"><h3>Вид и запуск</h3>${c('Тема как в Windows','',1)}${c('Запускать вместе с Windows','Нужно для игрового режима и разбора матчей',0)}</section>
+  <section class="card"><h3>Обновления</h3>${c('Обновлять автоматически','Ставится, когда вы закрываете программу. Прошлая версия сохраняется на случай сбоя',1)}${c('Получать пробные версии','Новое раньше других, но возможны ошибки',0)}<div class="btns" style="margin-top:8px">${btn('Проверить обновления','toast:У вас последняя версия')}<span class="mut">Версия 3.0.0</span></div></section>
+  <section class="card"><h3>Статистика</h3>${c('Помогать находить ошибки','Модель компьютера, версия и результат настроек. Без файлов, паролей и списка программ',0)}${link('Что именно отправляется','toast:Открылась бы страница')}</section>
+  <section class="card"><h3>Для опытных</h3>${c('Показывать сложные настройки','Описание побочных эффектов есть у каждой',0)}</section>`}
+};
+const FIRST={
+ welcome:()=>`${logo(52)}<h1>Узнайте, почему тормозит игра</h1><p class="mut">Проверим компьютер и покажем, что можно улучшить.</p>
+  <div class="facts"><div>${ic('eye')}<div><b>Сначала покажем, потом спросим</b><br><span class="mut">Без вашего согласия ничего не изменится.</span></div></div><div>${ic('undo')}<div><b>Настройки можно вернуть</b><br><span class="mut">Прежние значения сохраняются в «Истории».</span></div></div><div>${ic('lock')}<div><b>Игру и античит не трогаем</b><br><span class="mut">Меняем только настройки Windows, драйвера и файлы настроек игры.</span></div></div></div>
+  <div class="btns">${btn('Проверить компьютер','page:ask','p')}</div>`,
+ ask:()=>`<h1 style="margin-top:0">Что вас беспокоит?</h1><p class="mut">С этого начнём. Ответ останется на компьютере.</p><div class="opt" role="radiogroup" aria-label="Что вас беспокоит">${['Игра дёргается','Низкий FPS','Скачет пинг','Ничего, просто проверить'].map((t,i)=>`<label><input type="radio" name="q" ${i?'':'checked'}>${t}</label>`).join('')}</div><div class="btns">${btn('Далее','page:scan','p')}${btn('Пропустить','page:scan')}</div>`,
+ scan:()=>`<h1 style="margin-top:0">Проверяем компьютер</h1><p class="mut">Только смотрим, ничего не меняем. Обычно меньше минуты.</p><div class="prog" role="progressbar" aria-valuenow="55" aria-valuemin="0" aria-valuemax="100" aria-label="Проверка"><i></i></div><ul class="steps"><li>${ic('ok','ok')}Процессор и память</li><li>${ic('ok','ok')}Видеокарта и драйвер</li><li>${ic('re','acc')}<b>Монитор и диск</b></li><li class="mut">${ic('ok','line')}Настройки Windows и игр</li></ul><div class="btns" style="margin-top:26px">${btn('Показать результат','page:home')}<span class="mut s">Кнопка только в макете: экран сменится сам</span></div>`,
+ safe:()=>`${logo(44)}<h1>Nolagi не смогла запуститься</h1><p class="mut">Так было два раза подряд. Настройки компьютера не изменились, история сохранена.</p><section class="card list" style="margin:22px 0 14px">${row('Вернуть прошлую версию','2.3.0 работала вчера. Настройки останутся',btn('Вернуть 2.3.0','toast:Запустилась бы версия 2.3.0','p'))}${row('Вернуть настройки Windows','Если проблемы начались после изменений',btn('Выбрать','toast:Открылась бы история'))}${row('Сохранить отчёт','Файл можно отправить автору',btn('Сохранить','toast:Отчёт сохранён'))}</section>${link('Попробовать запустить ещё раз','page:scan')}`
+};
+const close=btn('Отмена','dlg:');
+const D={
+ apply(){const l=[...SET,...EXTRA].filter(x=>S.sel[x[1]]);const n=l.length;return `<h2>Изменим ${n} ${n%10==1&&n!=11?'настройку':n%10>1&&n%10<5?'настройки':'настроек'}</h2><p class="mut">Прежние значения сохраним. Вернуть их можно в «Истории».</p><ul>${l.map(x=>`<li><span class="g" style="flex:1">${x[2]}<span class="mut s" style="display:block">${x[5]}</span></span></li>`).join('')}</ul><div class="btns">${close}${btn('Применить','dlg:done','p')}</div>`},
+ done:()=>`<h2>${ic('ok','ok')} Готово</h2><p class="mut">Все выбранные настройки включены и проверены. Перезапустите CS2, если она открыта.</p><div class="btns">${btn('Вернуть','undone')}${btn('Проверить в игре','tab:game:1')}${btn('Закрыть','dlg:','p')}</div>`,
+ undo:()=>`<h2>Вернуть 2 настройки?</h2><p class="mut">Они станут такими, как были до 29 декабря, 18:40.</p><ul><li>Процессор не снижает частоту в игре</li><li>Windows не записывает игру в фоне</li></ul><div class="btns">${close}${btn('Вернуть 2 настройки','undone','p')}</div>`,
+ undoall:()=>`<h2>Вернуть все настройки?</h2><p class="mut">5 настроек станут такими, как до первого запуска Nolagi. Удалённые файлы и приложения не вернутся.</p><div class="btns">${close}${btn('Вернуть 5 настроек','undone','p')}</div>`,
+ conflict:()=>`<h2>Схему питания потом изменили</h2><p class="mut">Это сделали вы, Windows или другая программа. Что оставить?</p><ul><li><span style="flex:1">Сейчас</span><b>Экономия энергии</b></li><li><span style="flex:1">Ставила Nolagi</span><span>Высокая производительность</span></li><li><span style="flex:1">Было до Nolagi</span><span>Сбалансированная</span></li></ul><div class="btns">${btn('Вернуть «Сбалансированную»','undone')}${btn('Оставить как сейчас','dlg:','p')}</div>`,
+ clean:()=>`<h2>Удалить 2,9 ГБ?</h2><p class="mut">Вернуть эти файлы нельзя.</p><ul><li><span style="flex:1">Временные файлы старше суток<span class="mut s" style="display:block">1 284 файла в C:\\Users\\…\\Temp</span></span>2,1 ГБ</li><li><span style="flex:1">Кэш Chrome<span class="mut s" style="display:block">Закройте Chrome, иначе часть файлов останется</span></span>840 МБ</li></ul><div class="btns">${close}${btn('Удалить 2,9 ГБ','toast:Освободили 2,9 ГБ','p')}</div>`,
+ reboot:()=>`<h2>Перезагрузить сейчас?</h2><p class="mut">Сохраните документы и закройте игры.</p><div class="btns">${close}${btn('Перезагрузить','toast:Компьютер перезагрузился бы','p')}</div>`,
+ auto:()=>`<h2>Запускать Nolagi вместе с Windows?</h2><p class="mut">Тогда игровой режим сработает сам. Иначе открывайте Nolagi перед игрой.</p><div class="btns">${btn('Не запускать','toast:Игровой режим включён')}${btn('Запускать','toast:Игровой режим включён','p')}</div>`,
+ report:()=>`<h2>Написать автору</h2><label class="mut s" for="msg">Что случилось?</label><textarea id="msg" rows="3" style="width:100%;margin-top:4px;padding:9px 11px;border:1px solid var(--ctl);border-radius:6px;background:var(--card);color:inherit;font:inherit;resize:vertical"></textarea><label class="row" style="margin-top:12px;gap:10px"><input type="checkbox" checked>Приложить отчёт о компьютере</label><label class="row" style="margin-top:8px;gap:10px"><input type="checkbox">Указать названия моих программ</label><pre tabindex="0" aria-label="Что будет отправлено">Процессор: Intel Core i5-12400F
+Видеокарта: GeForce RTX 4060, драйвер 621.01
+Windows 11, сборка 26300
+Включено через Nolagi: 2 настройки
+Ошибки Windows за 7 дней: 1
+Программы: [скрыто]</pre><p class="mut s" style="margin-top:8px">Это весь отчёт. Больше ничего не отправится.</p><div class="btns">${close}${btn('Отправить','toast:Отправлено. Номер обращения: 125','p')}</div>`
+};
+let last;
+function draw(focus){
+ const first=FIRST[S.page], nav=(k,i)=>`<button data-a="page:${k}" ${S.page==k?'aria-current="page"':''}>${ic(i)}${PAGES[k].replace(/^\d\. /,'')}</button>`;
+ const top=win.querySelector('.main')?.scrollTop||0, same=last==S.page+JSON.stringify(S.tab)+S.all; last=S.page+JSON.stringify(S.tab)+S.all;
+ win.className='win '+$('#th').value+' '+$('#sz').value;
+ win.innerHTML=`<div class="tb">${logo(16)}Nolagi<i aria-hidden="true"><s>&#xE921;</s><s>&#xE922;</s><s>&#xE8BB;</s></i></div>`+(first?`<div class="first"><div>${first()}</div></div>`:
+  `<div class="shell"><nav class="nav" aria-label="Разделы"><div class="brand">${logo(26)}Nolagi</div>${nav('home','home')}${nav('game','game')}${nav('opt','opt')}${nav('pc','pc')}${nav('hist','hist')}<span class="sp"></span>${nav('help','help')}${nav('set','set')}</nav><main class="main"><div class="in">${V[S.page]()}</div></main></div>`)
+  +(S.dlg?`<div class="over"><div class="dlg" role="dialog" aria-modal="true" tabindex="-1">${D[S.dlg]()}</div></div>`:'')+(S.toast?`<div class="toast" role="status">${S.toast}<button class="l" data-a="toast:">Закрыть</button></div>`:'');
+ if(same&&win.querySelector('.main'))win.querySelector('.main').scrollTop=top;
+ $('#go').value=S.page;$('#st').value=S.home;
+ if(S.dlg)win.querySelector('.dlg').focus();else if(focus)win.querySelector(`[data-a="${CSS.escape(focus)}"],[data-c="${CSS.escape(focus)}"]`)?.focus();
+}
+function act(a){const [k,x,y]=a.split(':'),rest=a.slice(k.length+1);
+ if(k!='open'&&k!='toast')S.toast='';
+ if(k=='page'){S.page=x;S.dlg=''}
+ if(k=='tab'){S.page=x;S.tab[x]=+y;S.dlg=''}
+ if(k=='dlg')S.dlg=x;if(k=='all')S.all=x=='1';if(k=='open')S.open[x]=!S.open[x];
+ if(k=='toast'){S.toast=rest;S.dlg=''}
+ if(k=='undone'){S.dlg='';S.toast='Вернули. Проверено, всё как было'}
+ draw(a)}
+win.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)act(b.dataset.a)});
+win.addEventListener('change',e=>{const c=e.target.dataset.c;if(c){S.sel[c]=e.target.checked;draw(c)}});
+document.addEventListener('keydown',e=>{if(e.key=='Escape'&&S.dlg){S.dlg='';draw()}});
+$('#go').innerHTML=Object.entries(PAGES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+$('#st').innerHTML=Object.entries(HN).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+$('#go').onchange=e=>act('page:'+e.target.value);
+$('#st').onchange=e=>{S.home=e.target.value;act('page:home')};
+$('#th').onchange=$('#sz').onchange=()=>draw();
+draw();
+</script>
+</body>
+</html>
