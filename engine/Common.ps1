@@ -43,6 +43,14 @@ function Resolve-PckitPath {
     return $p.TrimEnd('\')
 }
 
+function Get-PckitLongPath {
+    # Windows сама пишет TEMP коротким именем (C:\Users\RUNNER~1\...), если имя профиля длинное или с пробелом.
+    # Это та же папка, а не чужой путь. Пути с «..», точкой или пробелом в конце имени не трогаем: их отклонит проверка.
+    param([string]$Path)
+    if ($Path -notmatch '~\d' -or $Path -match '[. ]([\\/]|$)') { return $Path }
+    try { return [IO.Path]::GetFullPath($Path) } catch { return $Path }
+}
+
 function Test-PckitSafePath {
     param([string]$Path, [switch]$AllowSystem)   # -AllowSystem: чистка кэша внутри Windows\Temp допустима
     $p = Resolve-PckitPath $Path

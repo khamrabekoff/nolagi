@@ -16,6 +16,9 @@ $protected = Join-Path $custom 'important.txt'
 $old = [datetime]::UtcNow.AddDays(-3)
 [IO.File]::SetCreationTimeUtc($protected, $old)
 [IO.File]::SetLastWriteTimeUtc($protected, $old)
+# На раннере TEMP записан коротким именем (RUNNER~1): это стандартная папка, а не перенесённая.
+$own = Get-PckitCleanTargets | Where-Object Id -eq 'temp.user'
+Assert-CleanTest ($own.Kind -eq 'dir') ('Обычный Temp должен быть доступен для очистки: ' + $env:TEMP)
 $env:TEMP = $custom
 $target = Get-PckitCleanTargets | Where-Object Id -eq 'temp.user'
 Assert-CleanTest ($target.Kind -eq 'info') 'Нестандартный Temp должен быть только для просмотра'
@@ -50,8 +53,11 @@ foreach ($id in 'temp.user','temp.windows') {
     }
 }
 $link = Join-Path $standard 'link'
-New-Item -ItemType Junction -Path $link -Target $custom | Out-Null
-$inside = Join-Path $custom 'nested'
+# Windows PowerShell 5.1 treats [1] in New-Item -Target as a wildcard.
+$junctionTarget = Join-Path $box 'junction-target'
+[void][IO.Directory]::CreateDirectory($junctionTarget)
+New-Item -ItemType Junction -Path $link -Target $junctionTarget | Out-Null
+$inside = Join-Path $junctionTarget 'nested'
 [void][IO.Directory]::CreateDirectory($inside)
 [IO.File]::WriteAllText((Join-Path $inside 'x'), 'keep')
 foreach ($rootPath in @($link, (Join-Path $link 'nested'))) {

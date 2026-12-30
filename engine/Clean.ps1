@@ -51,6 +51,7 @@ function Test-PckitCleanDirectory {
     # в корне кэша или над ним. Не принимаем относительные, сетевые и служебные пути.
     param([string]$Path)
     try {
+        $Path = Get-PckitLongPath $Path
         if (-not [IO.Path]::IsPathRooted($Path)) { return $false }
         if ([IO.Path]::DirectorySeparatorChar -eq '\' -and $Path -notmatch '^[a-z]:\\') { return $false }
         $dir = [IO.DirectoryInfo]::new($Path)
@@ -67,7 +68,8 @@ function Test-PckitCleanDirectory {
 
 function Test-PckitStandardTemp {
     param([string]$Id, [string]$Path)
-    $standard = Get-PckitStandardTempPath $Id
+    $standard = Get-PckitLongPath (Get-PckitStandardTempPath $Id)
+    $Path = Get-PckitLongPath $Path
     return ($standard -and $Path -and $Path.TrimEnd('\').Equals($standard, [StringComparison]::OrdinalIgnoreCase) -and (Test-PckitCleanDirectory $Path))
 }
 
@@ -114,7 +116,7 @@ function Get-PckitCleanTargets {
 
     foreach ($id in 'temp.user','temp.windows') {
         $system = $id -eq 'temp.windows'
-        $path = if ($system) { Join-Path $env:SystemRoot 'Temp' } else { $env:TEMP }
+        $path = Get-PckitLongPath $(if ($system) { Join-Path $env:SystemRoot 'Temp' } else { $env:TEMP })
         $title = if ($system) { 'Временная папка Windows' } else { 'Временные файлы программ' }
         if (Test-PckitStandardTemp -Id $id -Path $path) {
             & $add $id 'Временные файлы' $title 'Только файлы, созданные и изменённые больше 24 часов назад. Занятые и защищённые файлы останутся.' @($path) 'medium' $system
@@ -375,7 +377,7 @@ function Get-PckitCleanSize {
         }
     } else {
         foreach ($path in @($Target.Paths)) {
-            $root = if ($temp) { [string]$path } else { Resolve-PckitPath $path }
+            $root = Get-PckitLongPath $(if ($temp) { [string]$path } else { Resolve-PckitPath $path })
             if (-not (Test-PckitCleanDirectory $root) -or -not (Test-PckitSafePath -Path $root -AllowSystem).Safe) {
                 if ($temp) { $places.Add($root); $unknown = $true; $canDelete = $false }
                 continue
