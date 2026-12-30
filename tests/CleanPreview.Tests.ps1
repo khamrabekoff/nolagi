@@ -22,6 +22,14 @@ foreach ($candidate in $other, $parent) {
     Check ($remaining.Count -eq 1 -and $remaining[0].Id -eq 'temp.user') 'Другой пункт очистки не обходит запрет удаления из перенесённого Temp'
 }
 
+# TEMP с коротким именем (C:\Users\RUNNER~1\...) — та же папка, а «..» и хвостовая точка — по-прежнему отказ.
+$short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramFiles).ShortPath
+if ($short -match '~\d') {
+    Check (Test-PckitCleanDirectory $short) 'Короткое имя папки не считается чужим путём'
+    Check ((Get-PckitLongPath $short) -eq $env:ProgramFiles) 'Короткое имя разворачивается в полное'
+    foreach ($bad in "$short\..\Windows", "$short.", "$short ") { Check (-not (Test-PckitCleanDirectory $bad)) "Отказ: $bad" }
+}
+
 function Get-CimInstance { throw 'WMI unavailable' }
 Check ($null -eq (Get-PckitDriversInUse)) 'Если не удалось прочитать используемые драйверы, список неизвестен'
 if ($fail.Count) { throw ($fail -join ', ') }

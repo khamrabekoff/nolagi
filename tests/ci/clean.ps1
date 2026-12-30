@@ -16,6 +16,9 @@ $protected = Join-Path $custom 'important.txt'
 $old = [datetime]::UtcNow.AddDays(-3)
 [IO.File]::SetCreationTimeUtc($protected, $old)
 [IO.File]::SetLastWriteTimeUtc($protected, $old)
+# На раннере TEMP записан коротким именем (RUNNER~1): это стандартная папка, а не перенесённая.
+$own = Get-PckitCleanTargets | Where-Object Id -eq 'temp.user'
+Assert-CleanTest ($own.Kind -eq 'dir') ('Обычный Temp должен быть доступен для очистки: ' + $env:TEMP)
 $env:TEMP = $custom
 $target = Get-PckitCleanTargets | Where-Object Id -eq 'temp.user'
 Assert-CleanTest ($target.Kind -eq 'info') 'Нестандартный Temp должен быть только для просмотра'
