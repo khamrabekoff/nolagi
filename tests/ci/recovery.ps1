@@ -12,6 +12,7 @@ function Check { param([string]$Name, [bool]$Ok, [string]$Info = '') if ($Ok) { 
 function Wait-For { param([scriptblock]$Test, [int]$Seconds = 60) for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { return $true }; Start-Sleep -Milliseconds 500 }; return $false }
 function Stop-Nolagi { Get-Process Nolagi* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace CI -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
 $auto = [Windows.Automation.AutomationElement]
 function Find-Named { param($Root, [string]$Name)
     if (-not $Root) { return $null }
@@ -22,16 +23,22 @@ function Find-Window { param([string]$Name, [int]$ProcessId)
     if (-not $w) { $w = $auto::RootElement.FindFirst('Descendants', $c) }
     return $w }
 function Push-Button { param($Root, [string]$Name)
-    $b = Find-Named $Root $Name
+    # именно кнопка: заголовок строки может называться так же
+    $c = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $auto::NameProperty, $Name), (New-Object Windows.Automation.PropertyCondition $auto::ControlTypeProperty, ([Windows.Automation.ControlType]::Button))
+    $b = $Root.FindFirst('Descendants', $c)
     if (-not $b) { return $false }
     # Invoke ждёт закрытия модального окна, поэтому нажимаем из другого потока
     $ps = [PowerShell]::Create(); [void]$ps.AddScript({ param($b) Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }).AddArgument($b)
     [void]$ps.BeginInvoke(); return $true }
 function Confirm-Box { param([int]$ProcessId)
-    $ok = $null
     if (-not (Wait-For { $script:box = Find-Window 'Nolagi' $ProcessId; [bool]$script:box } 20)) { return $false }
-    foreach ($n in 'OK', 'ОК') { if (Push-Button $script:box $n) { return $true } }
-    return $false }
+    # WM_COMMAND с IDOK: обычное нажатие неактивное окно может не принять
+    [void][CI.Win]::PostMessage([IntPtr]$script:box.Current.NativeWindowHandle, 0x111, [IntPtr]1, [IntPtr]::Zero)
+    return Wait-For { -not (Find-Window 'Nolagi' $ProcessId) } 20 }
+function Show-State { param([int]$ProcessId)
+    $w = Find-Window $title $ProcessId
+    if ($w) { foreach ($x in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($x.Current.Name) { Write-Host "      окно: $($x.Current.Name)" } } }
+    Get-ChildItem (Split-Path $starts) -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 8 -Encoding UTF8 | ForEach-Object { Write-Host "      журнал: $_" } } }
 function Open-Recovery { param([string]$File, [string[]]$Arguments)
     $p = if ($Arguments) { Start-Process $File $Arguments -PassThru } else { Start-Process $File -PassThru }
     [void](Wait-For { [bool](Find-Window $title $p.Id) } 40)
@@ -62,7 +69,8 @@ $reg = 'HKCU:\Software\Nolagi-Recovery-' + [guid]::NewGuid().ToString('N')
 Check 'настройка изменена' ((Get-ItemProperty -LiteralPath $reg).Test -eq 42)
 Check 'кнопка есть' (Push-Button $w 'Вернуть все настройки')
 Check 'окно переспросило' (Confirm-Box $p.Id)
-Check 'настройка вернулась' (Wait-For { (Get-ItemProperty -LiteralPath $reg).Test -eq 17 } 90)
+$back = Wait-For { (Get-ItemProperty -LiteralPath $reg).Test -eq 17 } 90
+Check 'настройка вернулась' $back; if (-not $back) { Show-State $p.Id }
 Remove-Item -LiteralPath $reg -Recurse -Force
 Start-Sleep 2; Stop-Nolagi
 
@@ -84,11 +92,14 @@ $current = [regex]::Match($text, 'Version = "([\d.]+)"').Groups[1].Value
 [IO.File]::WriteAllText($src, ($text -replace 'Version = "[\d.]+"', 'Version = "3.0.9"'), (New-Object Text.UTF8Encoding $true))
 powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $old 'app\build.ps1') | Out-Host
 $copy = Join-Path $env:TEMP 'Nolagi.exe'; Copy-Item $exe $copy -Force
+[IO.File]::WriteAllText($starts, "$current|2")
 Start-Process $copy '/tray'
 $lnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Nolagi, восстановление.lnk'
 Check 'в меню «Пуск» есть восстановление' (Wait-For { Test-Path -LiteralPath $lnk } 60)
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$plain = Join-Path $env:RUNNER_TEMP 'check.lnk'; Copy-Item -LiteralPath $lnk $plain -ErrorAction SilentlyContinue   # WScript.Shell здесь не читает русские имена
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($plain)
 Check 'ярлык ведёт в установленную программу' ($s.TargetPath -eq $inst -and $s.Arguments -eq '/recovery') "$($s.TargetPath) $($s.Arguments)"
+Check 'при входе в Windows после двух сбоев работает как обычно' (Wait-For { -not (Test-Path $starts) } 150)
 Stop-Nolagi
 Copy-Item (Join-Path $old 'dist\Nolagi.exe') "$inst.previous" -Force
 [IO.File]::WriteAllText("$inst.previous.sha256", (Get-FileHash "$inst.previous").Hash.ToLowerInvariant())
@@ -96,7 +107,7 @@ $p = Open-Recovery $inst '/recovery'
 $w = Find-Window $title $p.Id
 Check 'открыто из меню' ([bool]$w -and [bool](Find-Named $w 'Восстановление Nolagi'))
 Check 'предложена прошлая версия' (Push-Button $w 'Вернуть прошлую версию')
-Check 'окно переспросило' (Confirm-Box $p.Id)
+$asked = Confirm-Box $p.Id; Check 'окно переспросило' $asked; if (-not $asked) { Show-State $p.Id }
 Check "версия $current -> 3.0.9" (Wait-For { try { [Diagnostics.FileVersionInfo]::GetVersionInfo($inst).FileVersion -like '3.0.9*' } catch { $false } } 90) ([Diagnostics.FileVersionInfo]::GetVersionInfo($inst).FileVersion)
 Check 'журнал на месте' (Test-Path (Join-Path $env:ProgramData 'pckit\undo.json'))
 Stop-Nolagi

@@ -126,8 +126,8 @@ namespace Pckit
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("fatal", Convert.ToString(e.ExceptionObject));
             TaskScheduler.UnobservedTaskException += (s, e) => { Log.Write("task", e.Exception.ToString()); e.SetObserved(); };
-            bool failed = !recovery && Recovery.Begin();
-            if (failed && tray) return;   // при входе в Windows не пугаем окном: покажем, когда программу откроют
+            // при входе в Windows окном не пугаем и работаем как обычно: иначе сломанная версия никогда не скачала бы исправление
+            bool failed = !recovery && Recovery.Begin() && !tray;
             if (failed || recovery)
             {
                 try { app.Resources = Theme(Settings.SystemDark); } catch { }   // окно восстановления обойдётся и без темы

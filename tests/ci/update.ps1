@@ -80,6 +80,8 @@ function Reset-Install { Stop-Nolagi
     Get-ChildItem -LiteralPath (Split-Path $inst) -Filter 'Nolagi.exe.*' -File | Remove-Item -Force
     Copy-Item $oldExe $inst -Force
     [IO.File]::WriteAllText($cfg, '{"id":"ci-update-test-0001","nick":"","consent":false,"asked":true,"autoUpdate":true}', $utf8)
+    # прежние копии обрывали нарочно: без этого окно открылось бы в режиме восстановления
+    Remove-Item (Join-Path $env:LOCALAPPDATA 'Nolagi\starts.txt') -Force -ErrorAction SilentlyContinue
     if (Test-Path "$web\log.txt") { Remove-Item "$web\log.txt" } }
 function Get-Installed { try { [Diagnostics.FileVersionInfo]::GetVersionInfo($inst).FileVersion } catch { '' } }
 function Wait-For { param([scriptblock]$Test, [int]$Seconds = 150) for ($i = 0; $i -lt $Seconds; $i++) { if (& $Test) { return $true }; Start-Sleep 1 }; return $false }
@@ -108,6 +110,7 @@ exit 1
 
     Write-Host '===== проверка ПК не отвечает'
     Reset-Install; Set-Offer $forged
+    [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'Nolagi\starts.txt'), "$current|5")   # и после многих неудачных запусков
     $env:NOLAGI_CRASH_TEST = 'hang'
     try { Start-Process $inst '/tray' } finally { $env:NOLAGI_CRASH_TEST = $null }
     Check 'даже без сканирования ищем исправления' (Wait-For { Test-Served '/api/v1/update' } 45)

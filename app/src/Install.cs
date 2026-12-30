@@ -106,7 +106,7 @@ namespace Pckit
                 // один раз, в том числе у обновившихся: если человек удалил ярлык, снова его не создаём
                 if (k.GetValue("RecoveryShortcut") == null)
                 {
-                    try { Shortcut(RecoverLnk, "/recovery"); k.SetValue("RecoveryShortcut", 1, RegistryValueKind.DWord); } catch { }
+                    try { Shortcut(RecoverLnk, "/recovery"); k.SetValue("RecoveryShortcut", 1, RegistryValueKind.DWord); } catch (Exception ex) { Log.Write("shortcut", ex.Message); }
                 }
                 k.SetValue("DisplayName", "Nolagi");
                 k.SetValue("DisplayVersion", App.Version);
@@ -128,9 +128,11 @@ namespace Pckit
         {
             var t = Type.GetTypeFromProgID("WScript.Shell");
             object sh = Activator.CreateInstance(t);
+            // WScript.Shell не сохраняет файл с русским именем, если язык Windows для старых программ не русский. Сохраняем под латинским и переименовываем
+            string plain = Path.Combine(Dir, "shortcut-" + Guid.NewGuid().ToString("N") + ".lnk");
             try
             {
-                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { plain });
                 var st = sc.GetType();
                 st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Exe });
                 st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { arguments });
@@ -139,8 +141,9 @@ namespace Pckit
                 st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Nolagi — настройка ПК для игр" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
                 System.Runtime.InteropServices.Marshal.ReleaseComObject(sc);
+                File.Copy(plain, lnk, true);
             }
-            finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(sh); }
+            finally { try { File.Delete(plain); } catch { } System.Runtime.InteropServices.Marshal.ReleaseComObject(sh); }
         }
 
         /// «Удалить» from Windows settings runs Nolagi.exe /uninstall.
