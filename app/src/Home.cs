@@ -169,6 +169,14 @@ namespace Pckit
         {
             var problems = Problems().Select(ProblemHint).ToList();
             var match = new List<Hint>();
+            if (cfg.Loop != null)
+            {
+                string game;
+                var x = LoopResult(MatchStore.Read(MatchStore.FilePath), out game);
+                if (x != null && x.State != LoopState.Waiting)
+                    match.Add(new Hint { Glyph = "\uE9D2", Soft = x.State == LoopState.Worse ? "WarnSoft" : "AccSoft", Strong = x.State == LoopState.Worse ? "Warn" : "Acc", Title = LoopTitle(x), Text = "Изменили: " + J.S(cfg.Loop, "title") + ". " + LoopText(x), Short = "Изменили: " + J.S(cfg.Loop, "title") }
+                        .Add("Посмотреть сравнение", () => navMatch.IsChecked = true));
+            }
             if (last != null && last.Freezes > 0)
             {
                 var cause = last.Causes.FirstOrDefault();

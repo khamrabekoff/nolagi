@@ -13,7 +13,7 @@ namespace Pckit
 {
     public partial class MainWindow
     {
-        const string StatsWhat = "ник, процессор, видеокарту, объём памяти, версию Windows, запуски, результаты применения и возврата настроек и тексты ошибок";
+        const string StatsWhat = "ник, процессор, видеокарту, объём памяти, версию Windows, запуски, закончилась ли проверка и сколько настроек предложено, результаты применения и возврата настроек и тексты ошибок";
 
         // ---------------------------------------------------------------- тема
 
@@ -185,6 +185,8 @@ namespace Pckit
                 }));
             upd.Children.Add(PrefCheck("Сообщать об обновлениях", "Уведомление Windows, когда Nolagi работает у часов.",
                 cfg.NotifyUpdates, on => { cfg.NotifyUpdates = on; if (cfg.Save()) return true; cfg.NotifyUpdates = !on; return false; }));
+            upd.Children.Add(PrefCheck("Получать пробные версии", "Новое раньше других, но возможны ошибки. Подпись автора проверяется так же.",
+                cfg.Tester, on => { cfg.Tester = on; if (!cfg.Save()) { cfg.Tester = !on; return false; } var _ = CheckUpdates(); return true; }));
             var row = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
             var check = Btn("Проверить обновления");
             var status = T("Версия " + App.Version, 13, "Mut");

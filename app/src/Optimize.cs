@@ -477,12 +477,6 @@ namespace Pckit
             return null;
         }
 
-        void CheckInGame()
-        {
-            if (!cfg.MatchOn) SetMatch(true);
-            navMatch.IsChecked = true;
-        }
-
         async Task ReturnOperation(string operationId)
         {
             try { await ReadHistory(); }

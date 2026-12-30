@@ -23,6 +23,7 @@ namespace Pckit
         public static string Exe { get { return Path.Combine(Dir, "Nolagi.exe"); } }
         static string Self { get { return Process.GetCurrentProcess().MainModule.FileName; } }
         static string StartLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Nolagi.lnk"); } }
+        static string RecoverLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Nolagi, восстановление.lnk"); } }
         static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Nolagi.lnk"); } }
 
         public static bool IsInstalledCopy
@@ -56,7 +57,7 @@ namespace Pckit
                     UpdateFiles.Switch(Exe, Self, Hash.Sha256File(Self), null);
                 }
                 Register(fresh || !File.Exists(StartLnk));
-                Process.Start(new ProcessStartInfo(Exe, args.Contains("/tray") ? "/tray" : "") { UseShellExecute = true, WorkingDirectory = Dir });
+                Process.Start(new ProcessStartInfo(Exe, args.Contains("/recovery") ? "/recovery" : args.Contains("/tray") ? "/tray" : "") { UseShellExecute = true, WorkingDirectory = Dir });
                 return true;
             }
             catch (Exception ex)
@@ -102,6 +103,11 @@ namespace Pckit
             }
             using (var k = Registry.LocalMachine.CreateSubKey(UninstallKey))
             {
+                // один раз, в том числе у обновившихся: если человек удалил ярлык, снова его не создаём
+                if (k.GetValue("RecoveryShortcut") == null)
+                {
+                    try { Shortcut(RecoverLnk, "/recovery"); k.SetValue("RecoveryShortcut", 1, RegistryValueKind.DWord); } catch { }
+                }
                 k.SetValue("DisplayName", "Nolagi");
                 k.SetValue("DisplayVersion", App.Version);
                 k.SetValue("Publisher", "odilbek");
@@ -118,7 +124,7 @@ namespace Pckit
             }
         }
 
-        static void Shortcut(string lnk)
+        static void Shortcut(string lnk, string arguments = "")
         {
             var t = Type.GetTypeFromProgID("WScript.Shell");
             object sh = Activator.CreateInstance(t);
@@ -127,6 +133,7 @@ namespace Pckit
                 object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
                 var st = sc.GetType();
                 st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Exe });
+                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { arguments });
                 st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Dir });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { Exe + ",0" });
                 st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Nolagi — настройка ПК для игр" });
@@ -148,7 +155,7 @@ namespace Pckit
                 "Удаление Nolagi", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
 
-            foreach (var l in new[] { StartLnk, DesktopLnk }) { try { if (File.Exists(l)) File.Delete(l); } catch { } }
+            foreach (var l in new[] { StartLnk, DesktopLnk, RecoverLnk }) { try { if (File.Exists(l)) File.Delete(l); } catch { } }
             Autostart.Remove();
             try { Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false); } catch { }
             // scripts unpacked from the exe; the undo journal lives in %ProgramData%\pckit and is kept
@@ -173,7 +180,7 @@ namespace Pckit
                 }
                 catch { MoveFileEx(Exe, null, 4); MoveFileEx(Dir, null, 4); }
             }
-            if (!quiet) MessageBox.Show("Nolagi удалён.", "Удаление Nolagi", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (!quiet) MessageBox.Show("Nolagi удалена.", "Удаление Nolagi", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

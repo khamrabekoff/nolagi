@@ -302,6 +302,9 @@ namespace Pckit
         public bool Asked;                                   // приветствие показано
         public bool ConsentAsked, Useful, AutostartAsked;    // спросили о статистике; уже был полезный результат; предлагали автозапуск
         public string Concern = "";                          // ответ на «Что вас беспокоит?»: stutter / fps / ping, с ПК не уходит
+        public string Roll = "";                             // случайное число для поэтапной выдачи обновлений. Никуда не отправляется
+        public bool Tester;                                  // «Получать пробные версии»
+        public Dictionary<string, object> Loop;              // какое изменение сейчас проверяем матчами
         public double RebootFor;                             // при каком включении ПК изменили то, что ждёт перезагрузки
         public List<int> SeenNews = new List<int>();
         public bool OverlayOn;
@@ -405,6 +408,7 @@ namespace Pckit
                     s.ConsentAsked = J.Get(d, "consentAsked") == null ? s.Asked : J.B(d, "consentAsked");
                     s.Useful = J.B(d, "useful"); s.AutostartAsked = J.B(d, "autostartAsked");
                     s.Concern = J.S(d, "concern"); s.RebootFor = J.N(d, "rebootFor");
+                    s.Roll = J.S(d, "roll"); s.Tester = J.B(d, "tester"); s.Loop = J.O(d, "loop");
                     s.OverlayOn = J.B(d, "overlay");
                     if (J.Get(d, "overlayCorner") != null) s.OverlayCorner = Math.Max(0, Math.Min(3, (int)J.N(d, "overlayCorner")));
                     s.Changes = J.A(d, "changes").Take(30).ToList();
@@ -438,6 +442,8 @@ namespace Pckit
             }
             catch { }
             if (string.IsNullOrEmpty(s.Id)) s.Id = Guid.NewGuid().ToString();
+            // число должно быть одним и тем же у окна и у помощника обновления, поэтому сохраняем сразу
+            if (s.Roll.Length == 0) { s.Roll = Guid.NewGuid().ToString("N"); if (File.Exists(FilePath)) s.Save(); }
             return s;
         }
 
@@ -448,7 +454,7 @@ namespace Pckit
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "consentAsked", ConsentAsked }, { "useful", Useful }, { "autostartAsked", AutostartAsked }, { "concern", Concern }, { "rebootFor", RebootFor }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
+                File.WriteAllText(temp, J.Write(new Dictionary<string, object> { { "id", Id }, { "nick", Nick }, { "consent", Consent }, { "asked", Asked }, { "consentAsked", ConsentAsked }, { "useful", Useful }, { "autostartAsked", AutostartAsked }, { "concern", Concern }, { "rebootFor", RebootFor }, { "roll", Roll }, { "tester", Tester }, { "loop", Loop }, { "seenNews", SeenNews.ToArray() }, { "overlay", OverlayOn }, { "overlayCorner", OverlayCorner },
                     { "changes", Changes }, { "dark", Dark }, { "theme", ThemeMode }, { "autoUpdate", AutoUpdate }, { "expert", Expert }, { "notifyUpdates", NotifyUpdates }, { "notifiedVersion", NotifiedVersion },
                     { "gameMode", GameModeOn }, { "matchReport", MatchOn }, { "watched", Watched.ToArray() }, { "lastBuild", LastBuild }, { "lastVersion", LastVersion }, { "newsFrom", NewsFrom }, { "noticeAgain", NoticeAgain }, { "memClean", MemCleanOn }, { "trayHint", TrayHintShown }, { "games", Games.ToArray() },
                     { "profiles", Profiles }, { "gameRules", GameRules.ToDictionary(kv => kv.Key, kv => (object)kv.Value) } }), new UTF8Encoding(false));
@@ -513,7 +519,7 @@ namespace Pckit
         public static Settings Cfg;
         public static Dictionary<string, object> Hw;
 
-        public static void Send(string evt, IEnumerable<KeyValuePair<string, bool>> tweaks)
+        public static void Send(string evt, IEnumerable<KeyValuePair<string, bool>> tweaks, Dictionary<string, object> scan = null)
         {
             if (Cfg == null || !Cfg.Consent || string.IsNullOrEmpty(Key)) return;
             var body = new Dictionary<string, object>
@@ -525,6 +531,7 @@ namespace Pckit
                     { "cpu", J.S(Hw, "cpu") }, { "gpu", J.S(Hw, "gpu") }, { "ram_gb", J.N(Hw, "ramGb") }, { "os", J.S(Hw, "os") } };
             if (tweaks != null)
                 body["tweaks"] = tweaks.Select(t => (object)new Dictionary<string, object> { { "id", t.Key }, { "ok", t.Value } }).ToArray();
+            if (scan != null) body["scan"] = scan;
             string json = J.Write(body);
             Task.Run(() => { try { WithFallback(b => Cfg.Consent ? Post(b + "/api/v1/report", json) : null); } catch { } });
         }
@@ -583,28 +590,25 @@ namespace Pckit
             Task.Run(() => { try { WithFallback(b => Cfg.Consent ? Post(b + "/api/v1/error", json) : null); } catch { } });
         }
 
-        /// «Написать автору»: an explicit action of the user, so it is sent without the stats consent.
-        public static Task Feedback(string text)
+        /// «Написать автору»: явное действие человека, поэтому без согласия на статистику. Постоянный номер установки не передаётся.
+        public static Task Deliver(ReportDraft draft)
         {
-            string json = J.Write(new Dictionary<string, object> {
-                { "client_id", Cfg.Id }, { "nick", Cfg.Nick }, { "version", App.Version }, { "text", text } });
-            return Task.Run(() => { WithFallback(b => Post(b + "/api/v1/feedback", json)); });
+            return Task.Run(() => draft.Send((path, body) => { string json = J.Write(body); return J.Parse(WithFallback(b => Post(b + path, json))); }));
         }
 
-        /// «Отправить отчёт о проблеме»: explicit action of the user, sent without the stats consent.
-        /// Returns the report number on the server (shown to the user and linked from feedback).
-        public static Task<int> Diag(string note, Dictionary<string, object> report)
+        /// Чем закончилась проверка ПК, одним словом без личных данных.
+        public static string ScanReason(string problem)
         {
-            string json = J.Write(new Dictionary<string, object> {
-                { "client_id", Cfg.Id }, { "nick", Cfg.Nick }, { "version", App.Version }, { "note", note ?? "" }, { "report", report } });
-            return Task.Run(() => (int)J.N(J.Parse(WithFallback(b => Post(b + "/api/v1/diag", json))), "id"));
+            string p = (problem ?? "").ToLowerInvariant();
+            return p.Contains("останов") || p.Contains("врем") ? "timeout" : p.Contains("антивирус") || p.Contains("powershell") ? "powershell" : p.Contains("журнал") || p.Contains("истори") ? "journal" : "other";
         }
 
-        public static Task Feedback(string text, int diagId)
+        /// Все копии не должны спрашивать сервер одновременно: сдвиг на случайное время.
+        public static TimeSpan Spread(double maxSeconds)
         {
-            string json = J.Write(new Dictionary<string, object> {
-                { "client_id", Cfg.Id }, { "nick", Cfg.Nick }, { "version", App.Version }, { "text", text }, { "diag_id", diagId } });
-            return Task.Run(() => { WithFallback(b => Post(b + "/api/v1/feedback", json)); });
+            var b = new byte[4];
+            using (var r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            return TimeSpan.FromSeconds(new Uri(Base).IsLoopback ? 0 : maxSeconds * BitConverter.ToUInt32(b, 0) / uint.MaxValue);
         }
 
         /// New version + announcements. Sends only the version number.
