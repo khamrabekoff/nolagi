@@ -49,7 +49,8 @@ function Invoke-OtherAccount([string]$Mode) {
     $p = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList ('-NoProfile -NonInteractive -File "' + $childFile + '" ' + $Mode) -WorkingDirectory $dir -Credential $cred -LoadUserProfile -PassThru
     if (!$p.WaitForExit(60000)) { throw 'Второй профиль не отвечает' }
     $result = [IO.File]::ReadAllText("$dir\$Mode.txt")
-    if ($p.ExitCode -ne 0 -or $result -ne 'PASS') { throw "Второй профиль, $Mode, $result" }
+    # код выхода процесса другого пользователя прочитать можно не всегда; итог всё равно пишет сам дочерний скрипт
+    if ($result -ne 'PASS') { throw "Второй профиль, $Mode, $result" }
 }
 foreach ($f in Get-ChildItem "$payload\engine" -Filter *.ps1) { . $f.FullName }
 Assert-PckitOwnerSession

@@ -13,7 +13,8 @@ function Invoke-Bridge([string]$Cmd, [string[]]$Ids) {
     Write-Host ("{0}: {1}" -f $Cmd, ($last | ConvertTo-Json -Depth 5 -Compress))
     return $last
 }
-function Get-Dns([int]$Index) { (Get-DnsClientServerAddress -InterfaceIndex $Index -AddressFamily IPv4).ServerAddresses -join ',' }
+# у части виртуальных адаптеров раннера нет IPv4: для них строка пустая
+function Get-Dns([int]$Index) { @(Get-DnsClientServerAddress -InterfaceIndex $Index -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -join ',' }
 
 $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
 $nic = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex
