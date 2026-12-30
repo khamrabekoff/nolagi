@@ -108,7 +108,7 @@ namespace Pckit
             Hint h;
             if (x != null)
             {
-                h = new Hint { Glyph = x.State == LoopState.Better ? "\uE73E" : x.State == LoopState.Worse ? "\uE7BA" : "\uE9D2", Soft = x.State == LoopState.Better ? "OkSoft" : x.State == LoopState.Worse ? "WarnSoft" : "AccSoft",
+                h = new Hint { Quiet = x.State == LoopState.Waiting, Glyph = x.State == LoopState.Better ? "\uE73E" : x.State == LoopState.Worse ? "\uE7BA" : "\uE9D2", Soft = x.State == LoopState.Better ? "OkSoft" : x.State == LoopState.Worse ? "WarnSoft" : "AccSoft",
                     Strong = x.State == LoopState.Better ? "Ok" : x.State == LoopState.Worse ? "Warn" : "Acc", Title = LoopTitle(x), Text = "Изменили: " + J.S(cfg.Loop, "title") + ". " + LoopText(x) };
                 if (x.State == LoopState.Worse && J.S(cfg.Loop, "operation").Length > 0) h.Add("Вернуть как было", ReturnLoop);
                 h.Add(x.State == LoopState.Waiting ? "Не проверять" : "Понятно", () => { EndLoop(); ShowMatch(); });

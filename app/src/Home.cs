@@ -121,6 +121,7 @@ namespace Pckit
         /// Находка, которую можно показать большой карточкой или строкой списка.
         class Hint
         {
+            public bool Quiet;   // действие необязательное: главной кнопки нет
             public string Glyph = "", Soft = "AccSoft", Strong = "Acc", Title = "", Text = "", Short = "";
             public List<KeyValuePair<string, Action>> Do = new List<KeyValuePair<string, Action>>();
             public Hint Add(string text, Action act) { Do.Add(new KeyValuePair<string, Action>(text, act)); return this; }
@@ -257,7 +258,7 @@ namespace Pckit
             for (int i = 0; i < h.Do.Count; i++)
             {
                 var act = h.Do[i].Value;
-                var b = Btn(h.Do[i].Key, i == 0 ? "Primary" : "Btn"); b.Margin = new Thickness(0, 0, 8, 0); b.Click += (s, e) => act();
+                var b = Btn(h.Do[i].Key, i == 0 && !h.Quiet ? "Primary" : "Btn"); b.Margin = new Thickness(0, 0, 8, 0); b.Click += (s, e) => act();
                 row.Children.Add(b);
             }
             sp.Children.Add(row);

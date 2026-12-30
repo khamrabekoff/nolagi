@@ -57,6 +57,7 @@ jobs:
           - { name: 'совместимость с 2.2.1', script: compatibility }
           - { name: 'выбор DNS и возврат', script: dns }
           - { name: 'разбор матча', script: match }
+          - { name: 'режим восстановления', script: recovery }
     name: 'сквозная: ${{ matrix.name }}'
     steps:
       - uses: actions/checkout@v4
