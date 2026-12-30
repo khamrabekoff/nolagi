@@ -5,29 +5,52 @@
 $script:PckitStateRoot = $null
 $script:PckitJournalKinds = @('registry', 'regkeys', 'files', 'commands', 'nvidia', 'cs2')
 
+# Журнал старого формата может содержать команды. Не принимаем каталог или файл,
+# права на изменение которого есть у обычной учётной записи, даже если он доступен.
+function Assert-PckitJournalPath {
+    param([string]$Path)
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { throw 'путь содержит ссылку' }
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $trusted = @('S-1-5-18','S-1-5-32-544')
+    $sid = [Security.Principal.SecurityIdentifier]
+    if ($acl.GetOwner($sid).Value -notin $trusted) { throw 'проверьте владельца журнала' }
+    $write = [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership, DeleteSubdirectoriesAndFiles'
+    foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and $rule.IdentityReference.Value -notin $trusted) {
+            throw 'другие пользователи могут изменить журнал'
+        }
+    }
+}
+
 function Get-PckitStateRoot {
     if ($script:PckitStateRoot) { return $script:PckitStateRoot }
-
-    $candidates = @(
-        (Join-Path $env:ProgramData 'pckit'),
-        (Join-Path (Split-Path -Parent $script:PckitEngineDir) 'state')
-    )
-    foreach ($dir in $candidates) {
-        try {
-            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null }
-            # журнал отката содержит команды, которые потом выполняются от администратора:
-            # обычный пользователь не должен мочь его подменить
-            if ((Test-PckitAdmin) -and $dir -like (Join-Path $env:ProgramData '*')) {
-                Invoke-PckitNative { & icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' } | Out-Null
+    try {
+        $dir = Join-Path $env:ProgramData 'pckit'
+        if (-not (Test-PckitAdmin)) { throw 'нужны права администратора' }
+        if (-not [IO.Directory]::Exists($dir)) {
+            $acl = New-Object Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true,$false)
+            foreach ($id in 'S-1-5-18','S-1-5-32-544') {
+                $sid = [Security.Principal.SecurityIdentifier]::new($id)
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit, ObjectInherit','None','Allow'))
             }
-            $probe = Join-Path $dir '.write-test'
-            Set-Content -LiteralPath $probe -Value 'ok' -ErrorAction Stop
-            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-            $script:PckitStateRoot = (Resolve-Path -LiteralPath $dir).Path
-            return $script:PckitStateRoot
-        } catch { }
+            $acl.SetOwner($sid)
+            [void][IO.Directory]::CreateDirectory($dir,$acl)
+        }
+        Assert-PckitJournalPath $dir
+        foreach ($child in 'undo.json','backup') {
+            $p = Join-Path $dir $child
+            if (Test-Path -LiteralPath $p -ErrorAction Stop) { Assert-PckitJournalPath $p }
+        }
+        $probe = Join-Path $dir ([guid]::NewGuid().ToString('N') + '.tmp')
+        $stream = [IO.File]::Open($probe,'CreateNew','Write','None')
+        try { $stream.WriteByte(1); $stream.Flush($true) }
+        finally { $stream.Dispose(); [IO.File]::Delete($probe) }
+        $script:PckitStateRoot = $dir
+        return $dir
+    } catch {
+        throw ("Журнал недоступен. Ничего не меняли. Проверьте права на папку {0} и свободное место. Подробности: {1}" -f $dir, $_.Exception.Message)
     }
-    throw 'не удалось подготовить папку состояния (нет прав на запись)'
 }
 
 function New-PckitJournal {

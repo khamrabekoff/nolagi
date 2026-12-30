@@ -35,24 +35,20 @@ try {
     Assert-That 'без подписи не скачиваем' (Test-Throws { [Pckit.Updater]::Download((& $rel '/download/x.exe' ''), $null) })
     Assert-That 'чужой адрес не скачиваем' (Test-Throws { [Pckit.Updater]::Download((& $rel 'https://example.com/download/x.exe' $s.Signature), $null) })
 
-    # ---------- замена работающего exe ----------
+    # ---------- файлы искусственные. Работающий клиент и его помощник проверяются в tests/ci/update.ps1 ----------
     $run = "$tmp\run"; New-Item -ItemType Directory -Path $run | Out-Null
     $target = "$run\Программа Nolagi.exe"; $new = "$run\update.exe"
-    Copy-Item "$env:SystemRoot\System32\PING.EXE" $target
+    Copy-Item $exe $target
     Copy-Item $exe $new
-    $proc = Start-Process $target -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru
-    Start-Sleep -Milliseconds 400
-    Assert-That 'проверочный процесс работает' (-not $proc.HasExited)
     $before = (Get-FileHash -LiteralPath $target).Hash
-    Assert-That 'подменённый файл не ставится' (Test-Throws { [Pckit.Updater]::SwapFiles($target, $new, ('0' * 64)) })
+    Assert-That 'подменённый файл не ставится' (Test-Throws { [Pckit.UpdateFiles]::Switch($target, $new, ('0' * 64), $null) })
     Assert-That 'после отказа прежний файл на месте' ((Get-FileHash -LiteralPath $target).Hash -eq $before -and -not (Test-Path -LiteralPath "$target.new"))
-    [Pckit.Updater]::SwapFiles($target, $new, $s.Sha256)
-    Assert-That 'работающий exe заменён' ((Get-FileHash -LiteralPath $target).Hash -eq $s.Sha256)
-    Assert-That 'прежняя версия рядом, скачанный файл убран' ((Test-Path -LiteralPath "$target.old") -and -not (Test-Path -LiteralPath $new))
-    Assert-That 'старый процесс не оборвался' (-not $proc.HasExited)
-    Copy-Item $exe $new
-    [Pckit.Updater]::SwapFiles($target, $new, $s.Sha256)
-    Assert-That 'второе обновление подряд, пока старая версия ещё открыта' ((Get-FileHash -LiteralPath $target).Hash -eq $s.Sha256)
+    $candidate = & $rel '/download/x.exe' $s.Signature
+    Assert-That 'релиз отозван' (-not [Pckit.Updater]::SameOffer($candidate, $null))
+    Assert-That 'тот же подписанный релиз' ([Pckit.Updater]::SameOffer($candidate, $candidate))
+    $changed = & $rel '/download/x.exe' $s.Signature
+    $changed['version'] = '42.0.0'
+    Assert-That 'в очереди другая версия' (-not [Pckit.Updater]::SameOffer($candidate, $changed))
 
     # ---------- мелочи, которые видит человек ----------
     $forms = 1, 2, 5, 11, 14, 21, 22, 111 | ForEach-Object { [Pckit.MainWindow]::Plural($_, 'рекомендация', 'рекомендации', 'рекомендаций') }

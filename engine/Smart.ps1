@@ -26,7 +26,7 @@ function Test-PckitHwCondition {
             'defaultPlan' {
                 # схему могли сменить минуту назад, а портрет железа берётся из кэша — спрашиваем Windows
                 $plan = if ($Hw.PSObject.Properties['PowerPlan']) { [string]$Hw.PowerPlan } else { [string](Get-PckitActivePowerPlan) }
-                if ([bool]($plan -in '381b4222-f694-41f0-9685-ff5bb260df2e', 'a1841308-3541-4fab-bc81-f71556f20b4a') -ne [bool]$v) { return $false }
+                if ([bool]((Get-PckitPlanKind $plan) -in 'balanced', 'saving') -ne [bool]$v) { return $false }
             }
             'ramGbMin'    { if ([double]$Hw.RamGb -lt [double]$v) { return $false } }
             'ramGbMax'    { if ([double]$Hw.RamGb -le 0 -or [double]$Hw.RamGb -gt [double]$v) { return $false } }
@@ -198,9 +198,9 @@ function Get-PckitSmartFindings {
         [void]$f.Add((New-PckitFinding -Severity 'bad' -Title ('Монитор работает на {0} Гц, а умеет {1} Гц' -f $Hw.PrimaryHz, $Hw.PrimaryMaxHz) `
                     -Detail 'Вы видите меньше кадров, чем показывает монитор. Это самая частая и самая обидная ошибка.' `
                     -Hint 'Параметры → Система → Дисплей → Расширенные параметры дисплея → Частота обновления: выберите максимум.' -Link 'ms-settings:display-advancedsettings'))
-    } elseif ($Hw.PrimaryHz -ge 100) {
+    } elseif ($Hw.PrimaryHz -and $Hw.PrimaryMaxHz) {
         [void]$f.Add((New-PckitFinding -Severity 'ok' -Title ('Монитор на максимальной частоте: {0} Гц' -f $Hw.PrimaryHz) -Detail ''))
-    }
+    } else { [void]$f.Add((New-PckitFinding -Severity 'unknown' -Title 'Частота монитора' -Detail 'Нет данных о текущей или максимальной частоте.')) }
 
     # ---- настройки видео в CS2
     $v = $Hw.Cs2Video
@@ -243,7 +243,8 @@ function Get-PckitSmartFindings {
                 if ($m.Count) { $cap = [int]$m[$m.Count - 1].Groups[1].Value }
             }
         } catch { }
-        if ($null -eq $cap -or $cap -eq 0) {
+        if ($null -eq $cap) { [void]$f.Add((New-PckitFinding -Severity 'unknown' -Title 'Ограничение FPS в CS2')) }
+        elseif ($cap -eq 0) {
             $hzForCap = if ($maxHz) { [int]$maxHz } else { 0 }
             $sugg = [math]::Max(300, [int]([math]::Ceiling($hzForCap * 1.5 / 10) * 10))
             [void]$f.Add((New-PckitFinding -Severity 'info' -Title 'В CS2 не ограничен FPS (fps_max)' `

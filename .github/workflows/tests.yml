@@ -50,6 +50,7 @@ jobs:
         include:
           - { name: 'применить, откатить, установить, удалить', script: e2e }
           - { name: 'автообновление', script: update }
+          - { name: 'очистка', script: clean }
           - { name: 'разбор матча', script: match }
     name: 'сквозная: ${{ matrix.name }}'
     steps:

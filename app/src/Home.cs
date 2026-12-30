@@ -75,12 +75,53 @@ namespace Pckit
             return g;
         }
 
+        Dictionary<string, object> legacyChanges;
+        void AddLegacyCards(StackPanel body)
+        {
+            if (legacyChanges == null) return;
+            foreach (string id in new[] { "tips", "dota" })
+            {
+                if (!J.B(legacyChanges, id)) continue;
+                bool tips = id == "tips";
+                string action = tips ? "Вернуть уведомления Windows" : "Убрать счётчик FPS в Dota 2";
+                string detail = tips ? "Прежняя версия могла выключить уведомления программ из трея. Изменится только ваш профиль."
+                    : "Из autoexec.cfg будет убран блок старой версии Nolagi. Ваши строки за его пределами останутся.";
+                var sp = new StackPanel();
+                sp.Children.Add(T("Изменение прежней версии", 16, "Txt", FontWeights.SemiBold));
+                sp.Children.Add(T(detail, 14, "Mut"));
+                var btn = Btn(action); btn.HorizontalAlignment = HorizontalAlignment.Left; btn.Margin = new Thickness(0,10,0,0);
+                btn.Click += async (sender, args) => {
+                    if (!Ask(action + "?", detail + "\n\nПродолжайте, только если вы включали эту настройку.", action)) return;
+                    ShowOverlay(action);
+                    string result;
+                    try
+                    {
+                        var r = await Bridge.Run("repair-legacy", new[] { id }, null);
+                        legacyChanges = J.O(r, "legacy");
+                        undoCount = (int)J.N(r, "undoCount");
+                        result = J.B(r, "fixed") ? "Изменение прежней версии убрано" : "Не удалось подтвердить изменение. Проверьте журнал.";
+                        if (tips && J.B(r, "fixed")) {
+                            tipsRepaired = true;
+                            await Task.WhenAny(Task.Run(() => TrayNotices.Refresh()), Task.Delay(3000));
+                        }
+                    }
+                    catch (Exception ex) { result = "Проверьте настройки перед повтором. " + ex.Message; }
+                    finally { CloseOverlay(); }
+                    ShowMyPc();
+                    Tell(action, result);
+                };
+                sp.Children.Add(btn);
+                var card = Card(sp); card.Margin = new Thickness(0,0,0,14); body.Children.Add(card);
+            }
+        }
+
         void ShowMyPc()
         {
             var body = new StackPanel { MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left };
             if (news.Count > 0) body.Children.Add(NewsCards());
             if (cfg.NewsFrom != null) body.Children.Add(HomeUpdated());
             if (drifted.Count > 0) body.Children.Add(HomeGuard());
+            AddLegacyCards(body);
             body.Children.Add(HomeAdvice());
             body.Children.Add(HomeMatch());
             body.Children.Add(HomeFindings());
@@ -157,7 +198,9 @@ namespace Pckit
                 var found = homeHealth.Where(f => J.S(f, "severity") == "bad" || J.S(f, "severity") == "warn").OrderBy(f => J.S(f, "severity") == "bad" ? 0 : 1).ToList();
                 if (found.Count == 0)
                 {
-                    var ok = T("Проблем не найдено: монитор, память, диск и драйвер в порядке.", 14, "Mut");
+                    var ok = T(homeHealth.Any(f => J.S(f, "severity") == "error") ? "Часть проверок не удалась. Откройте подробности и повторите."
+                        : homeHealth.Count == 0 || homeHealth.Any(f => J.S(f, "severity") == "unknown") ? "По части проверок нет данных. Подробнее ниже."
+                        : "В выполненных проверках проблем не нашли.", 14, "Mut");
                     ok.Margin = new Thickness(0, 6, 0, 0);
                     sp.Children.Add(ok);
                 }

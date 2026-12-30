@@ -30,6 +30,9 @@ function New-Build { param([string]$Version)
     Edit-Once "$d\app\src\Core.cs" 'public const string Base = "[^"]+"' "public const string Base = `"$base`""
     Edit-Once "$d\app\src\Core.cs" 'public const string OldBase = "[^"]+"' "public const string OldBase = `"$base/old`""
     Edit-Once "$d\app\src\Core.cs" 'public static string PublicKey = "[^"]+"' "public static string PublicKey = `"$public`""
+    # Точки аварийного завершения встраиваются только в одноразовый экземпляр.
+    Edit-Once "$d\app\src\App.cs" 'Updater.BeginStartup\(\);' 'Updater.BeginStartup(); if (App.Version == "9.9.9" && Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "startup") Environment.Exit(72);'
+    Edit-Once "$d\app\src\App.cs" 'BeginUpdateSearch\(\);' 'BeginUpdateSearch(); if (Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "hang") await Task.Delay(300000);'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\app\build.ps1" 3>$null | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "сборка $Version не удалась" }
     return "$d\dist\Nolagi.exe" }
@@ -74,6 +77,7 @@ $cfg = Join-Path $env:LOCALAPPDATA 'Nolagi\client.json'
 function Stop-Nolagi { Get-Process Nolagi* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 function Reset-Install { Stop-Nolagi
     New-Item -ItemType Directory -Force (Split-Path $inst), (Split-Path $cfg) | Out-Null
+    Get-ChildItem -LiteralPath (Split-Path $inst) -Filter 'Nolagi.exe.*' -File | Remove-Item -Force
     Copy-Item $oldExe $inst -Force
     [IO.File]::WriteAllText($cfg, '{"id":"ci-update-test-0001","nick":"","consent":false,"asked":true,"autoUpdate":true}', $utf8)
     if (Test-Path "$web\log.txt") { Remove-Item "$web\log.txt" } }
@@ -82,6 +86,32 @@ function Wait-For { param([scriptblock]$Test, [int]$Seconds = 150) for ($i = 0; 
 function Test-Served { param([string]$Part) (Test-Path "$web\log.txt") -and (@(Get-Content "$web\log.txt" -ErrorAction SilentlyContinue) -like "*$Part*").Count -gt 0 }
 
 try {
+    Write-Host '===== обрыв при замене программы'
+    $probe = Join-Path $work 'interrupt.ps1'
+    [IO.File]::WriteAllText($probe, @"
+param([string]`$at,[string]`$target)
+[void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes('$oldExe'))
+[Pckit.UpdateFiles]::Switch(`$target,'$newExe','$sha',[Action[string]]{param(`$step) if (`$step -eq `$at) { [Environment]::Exit(71) } })
+exit 1
+"@, $utf8)
+    $oldHash = (Get-FileHash $oldExe).Hash
+    foreach ($step in 'staged', 'verified', 'backup', 'trial', 'replaced', 'checked') {
+        $testDir = Join-Path $work $step
+        New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+        $file = Join-Path $testDir 'Nolagi.exe'
+        Copy-Item $oldExe $file
+        & powershell.exe -NoProfile -NonInteractive -File $probe $step $file
+        Check "достигнута точка $step" ($LASTEXITCODE -eq 71)
+        $h = (Get-FileHash $file).Hash
+        Check "после $step целый exe и прежняя версия" ($h -eq $oldHash -or ($h -eq $sha -and (Get-FileHash "$file.previous").Hash -eq $oldHash))
+    }
+
+    Write-Host '===== проверка ПК не отвечает'
+    Reset-Install; Set-Offer $forged
+    $env:NOLAGI_CRASH_TEST = 'hang'
+    try { Start-Process $inst '/tray' } finally { $env:NOLAGI_CRASH_TEST = $null }
+    Check 'даже без сканирования ищем исправления' (Wait-For { Test-Served '/api/v1/update' } 45)
+
     Write-Host '===== чужая подпись'
     Reset-Install; Set-Offer $forged
     Start-Process $inst '/tray'
@@ -99,7 +129,7 @@ try {
     Start-Sleep 5
     $run = @(Get-Process Nolagi -ErrorAction SilentlyContinue)
     Check 'новая версия работает' ($run.Count -eq 1 -and $run[0].Id -ne $p0.Id) "процессов: $($run.Count)"
-    Check 'старый файл убран' (Wait-For { -not (Get-ChildItem (Split-Path $inst) -Filter '*.old') } 30)
+    Check 'старая версия доступна и запуск подтверждён' (Wait-For { (Test-Path "$inst.previous") -and (Get-FileHash "$inst.previous").Hash -eq $oldHash -and -not (Get-ChildItem (Split-Path $inst) -Filter '*.trial-*') } 120)
     Check 'версия в списке программ' (Wait-For { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Nolagi').DisplayVersion -eq '9.9.9' } 30)
 
     $c = $null
@@ -114,9 +144,36 @@ try {
     Check 'пока окно открыто, программа не меняется' ((Get-Installed) -eq $current -and -not $p1.HasExited)
     $p1.Refresh(); [void]$p1.CloseMainWindow()
     Check 'программа закрылась' ($p1.WaitForExit(30000))
-    Check 'после закрытия стоит новая версия' ((Get-Installed) -eq '9.9.9') (Get-Installed)
+    Check 'после закрытия стоит новая версия' (Wait-For { (Get-Installed) -eq '9.9.9' } 45) (Get-Installed)
     Start-Sleep 3
     Check 'сама не открылась снова' (@(Get-Process Nolagi -ErrorAction SilentlyContinue).Count -eq 0)
+
+    foreach ($reason in 'disabled', 'withdrawn') {
+        Write-Host "===== отказ от уже скачанного файла ($reason)"
+        Reset-Install; Set-Offer $good
+        $p = Start-Process $inst -PassThru
+        Check 'файл запрошен' (Wait-For { Test-Served '/download/' })
+        Check 'загрузка окна завершена' (Wait-For { try { (Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json).lastVersion -eq $current } catch { $false } })
+        if ($reason -eq 'withdrawn') { [IO.File]::WriteAllText("$web\update.json", '{"latest":null}', $utf8) }
+        else { [IO.File]::WriteAllText($cfg, '{"id":"ci-update-test-0001","asked":true,"autoUpdate":false}', $utf8) }
+        $p.Refresh(); [void]$p.CloseMainWindow()
+        Check 'окно закрыто' ($p.WaitForExit(30000))
+        Check 'завершена проверка перед заменой' (Wait-For { -not (Get-Process NolagiUpdate -ErrorAction SilentlyContinue) } 45)
+        Check 'скачанная версия не установлена' ((Get-Installed) -eq $current)
+        Check 'очередь очищена' (-not (Get-ChildItem (Split-Path $inst) -Filter '*.stage'))
+    }
+
+    Write-Host '===== новая версия падает до открытия окна'
+    Reset-Install; Set-Offer $good
+    $env:NOLAGI_CRASH_TEST = 'startup'
+    try { Start-Process $inst '/tray' } finally { $env:NOLAGI_CRASH_TEST = $null }
+    Check 'сбой записан, прежняя версия вернулась' (Wait-For { (Test-Path "$inst.failed-9.9.9") -and (Get-Installed) -eq $current } 120)
+    Stop-Nolagi
+    Remove-Item "$web\log.txt" -ErrorAction SilentlyContinue
+    Start-Process $inst '/tray'
+    Check 'сервер всё ещё предлагает проблемный релиз' (Wait-For { Test-Served '/api/v1/update' })
+    Start-Sleep 8
+    Check 'проблемная версия повторно не загружается' (-not (Test-Served '/download/') -and (Get-Installed) -eq $current)
 
     Write-Host '===== автообновление выключено'
     Reset-Install
@@ -126,14 +183,27 @@ try {
     Start-Sleep 8
     Check 'ничего не скачала и не поставила' (-not (Test-Served '/download/') -and (Get-Installed) -eq $current)
 
-    Write-Host '===== поверх прошлого выпуска'
-    Stop-Nolagi
-    $prev = Join-Path $work 'prev.exe'
+    Write-Host '===== ручное обновление с прошлых выпусков'
+    $previous = [ordered]@{
+        '1.5.1' = '4d6948fdd3d279d693f05e0e6effa5bffd4d84aa44f637c82b9b639b7c0e3a3a'
+        '2.0.1' = '8ba1f1e9e06ec1869fb98ecb767c2cae3a76bc5aad36d20d46ba2834006dcffa'
+        '2.2.1' = '396db84e96e4fa91e1588ea956451272df1a53a15a5786644786e48d5de1da39'
+    }
     [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-    Invoke-WebRequest 'https://github.com/khamrabekoff/nolagi/releases/download/nolagi-2.0.1/Nolagi.exe' -OutFile $prev -UseBasicParsing
-    Copy-Item $prev $inst -Force
-    Start-Process $oldExe '/tray'
-    Check 'скачанный вручную файл заменил 2.0.1' (Wait-For { (Get-Installed) -eq $current } 40) (Get-Installed)
+    foreach ($v in $previous.Keys) {
+        Reset-Install
+        $prev = Join-Path $work "$v.exe"
+        Invoke-WebRequest "https://github.com/khamrabekoff/nolagi/releases/download/nolagi-$v/Nolagi.exe" -OutFile $prev -UseBasicParsing
+        if ((Get-FileHash $prev).Hash -ne $previous[$v]) { throw "Изменился контрольный файл $v" }
+        # Не запускаем старый онлайн-клиент. Он служит существующей установленной копией для штатного ручного перехода.
+        Copy-Item $prev $inst -Force
+        [IO.File]::WriteAllText("$web\update.json", '{"latest":null}', $utf8)
+        [IO.File]::WriteAllText($cfg, '{"id":"ci-migration-user","asked":true,"nick":"keep","consent":false}', $utf8)
+        Start-Process $oldExe '/tray'
+        Check "переход $v -> $current" (Wait-For { (Get-Installed) -eq $current } 40) (Get-Installed)
+        Check "сохранена $v" ((Get-FileHash "$inst.previous").Hash -eq $previous[$v])
+        Check 'прочитаны настройки прежней версии' (Wait-For { try { $c = Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json; $c.nick -eq 'keep' -and $c.lastVersion -eq $current } catch { $false } })
+    }
 }
 finally {
     Stop-Nolagi

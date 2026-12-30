@@ -134,6 +134,7 @@ namespace Pckit
                 zip = ms.ToArray();
             }
             string baseDir = SafeDir.Base;
+            if (!App.Dev) LegacyState.MigrateInstalled(baseDir);
             Root = Path.Combine(baseDir, "app-" + Hash.Sha256(zip).Substring(0, 10));
             if (!Intact(zip))
             {
@@ -197,12 +198,29 @@ namespace Pckit
                     File.WriteAllText(idsFile, J.Write(ids.ToArray()), new UTF8Encoding(false));
                     args += " -IdsFile \"" + idsFile + "\"";
                 }
-                try { return RunProcess(args, onMsg); }
+                try { return RunProcess(cmd.Split(' ')[0], args, onMsg); }
                 finally { if (idsFile != null) try { File.Delete(idsFile); } catch { } }
             });
         }
 
-        static Dictionary<string, object> RunProcess(string args, Action<Dictionary<string, object>> onMsg)
+        public static Func<string, bool> ConfirmStop;
+
+        internal static int TimeoutMs(string command, out bool writing)
+        {
+            writing = false;
+            switch (command)
+            {
+                case "scan": case "state": case "health": return 90000;
+                case "fps-status": case "bench-check": case "bios-info":
+                case "startup-list": case "prio-list": case "steam-accounts": return 45000;
+                case "diag": case "clean-list": case "dns-bench": case "apps-list": return 180000;
+                default: // Для новых команд по умолчанию нужна явная остановка.
+                    writing = true;
+                    return command == "repair-system" ? 7200000 : 600000;
+            }
+        }
+
+        static Dictionary<string, object> RunProcess(string command, string args, Action<Dictionary<string, object>> onMsg)
         {
             {
                 var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), args)
@@ -219,22 +237,50 @@ namespace Pckit
                 var err = new StringBuilder();
                 using (var p = Process.Start(psi))
                 {
-                    p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
-                    p.BeginErrorReadLine();
-                    string line;
-                    while ((line = p.StandardOutput.ReadLine()) != null)
-                    {
-                        line = line.Trim();
-                        if (!line.StartsWith("{")) continue;
+                    var output = new TaskCompletionSource<bool>();
+                    var stderr = new TaskCompletionSource<bool>();
+                    string step = "Ожидаем ответ Windows";
+                    p.ErrorDataReceived += (s, e) => {
+                        if (e.Data == null) stderr.TrySetResult(true);
+                        else lock (err) { if (err.Length < 8192) err.AppendLine(e.Data); }
+                    };
+                    p.OutputDataReceived += (s, e) => {
+                        if (e.Data == null) { output.TrySetResult(true); return; }
+                        string line = e.Data.Trim();
+                        if (!line.StartsWith("{")) return;
                         Dictionary<string, object> m;
-                        try { m = J.Parse(line); } catch { continue; }
-                        if (m == null) continue;
+                        try { m = J.Parse(line); } catch { return; }
+                        if (m == null) return;
                         string t = J.S(m, "t");
                         if (t == "result") result = m;
                         else if (t == "error") { error = J.S(m, "msg"); errorCode = J.S(m, "code"); }
-                        else if (onMsg != null) onMsg(m);
+                        else
+                        {
+                            if (J.S(m, "text").Length > 0) System.Threading.Interlocked.Exchange(ref step, J.S(m, "text"));
+                            try { if (onMsg != null) onMsg(m); } catch (Exception ex) { Log.Write("progress", ex.Message); }
+                        }
+                    };
+                    p.BeginErrorReadLine();
+                    p.BeginOutputReadLine();
+                    bool writing;
+                    int timeout = TimeoutMs(command, out writing);
+                    while (!p.WaitForExit(timeout))
+                    {
+                        if (writing)
+                        {
+                            var ask = ConfirmStop;
+                            if (ask == null || !ask(System.Threading.Volatile.Read(ref step))) continue;
+                        }
+                        if (p.HasExited) break;
+                        try { p.Kill(); } catch (InvalidOperationException) { if (p.HasExited) break; throw; }
+                        p.WaitForExit(5000);
+                        throw new BridgeException(writing
+                            ? "Операция остановлена. Часть изменений могла сохраниться. Проверьте журнал перед повтором. Системные службы могут ещё работать."
+                            : "Проверка не ответила вовремя. Настройки не менялись. Повторите проверку.", "timeout");
                     }
-                    p.WaitForExit();
+                    // Дочерняя служба может удерживать дескриптор канала даже после выхода PowerShell.
+                    if (!Task.WaitAll(new Task[] { output.Task, stderr.Task }, 5000))
+                        throw new BridgeException("Не удалось получить весь ответ Windows. Проверьте результат перед повтором.", "timeout");
                 }
                 if (error != null) { Log.Write("bridge", error); throw new BridgeException(error, errorCode); }
                 if (result == null)
@@ -320,6 +366,18 @@ namespace Pckit
         public static string VersionBefore(Dictionary<string, object> d)
         {
             return J.Get(d, "matchReport") != null ? "2.2.0" : J.Get(d, "autoUpdate") != null ? "2.1.0" : "2.0.1";
+        }
+
+        // The helper reads the persisted choice again after the UI exits. Malformed settings never count as permission.
+        public static bool AllowsUpdate()
+        {
+            try
+            {
+                if (!File.Exists(FilePath)) return false;
+                var d = J.Parse(File.ReadAllText(FilePath, Encoding.UTF8));
+                return d != null && (!d.ContainsKey("autoUpdate") || J.B(d, "autoUpdate"));
+            }
+            catch { return false; }
         }
 
         public static Settings Load()
@@ -455,10 +513,23 @@ namespace Pckit
             Task.Run(() => { try { WithFallback(b => Cfg.Consent ? Post(b + "/api/v1/report", json) : null); } catch { } });
         }
 
+        sealed class NetworkClient : WebClient
+        {
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                WebRequest request = base.GetWebRequest(address);
+                request.Timeout = 12000;
+                var http = request as HttpWebRequest;
+                if (http != null) { http.ReadWriteTimeout = 12000; http.AllowAutoRedirect = false; }
+                return request;
+            }
+        }
+
         static WebClient Client()
         {
+            if (App.Dev) throw new InvalidOperationException("В тестовой сборке сеть отключена.");
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            var wc = new WebClient { Encoding = Encoding.UTF8 };
+            var wc = new NetworkClient { Encoding = Encoding.UTF8 };
             wc.Headers["X-Pckit-Key"] = Key;
             wc.Headers[HttpRequestHeader.UserAgent] = "Nolagi/" + App.Version;
             return wc;
@@ -523,6 +594,7 @@ namespace Pckit
         /// New version + announcements. Sends only the version number.
         public static Task<Dictionary<string, object>> CheckUpdate()
         {
+            if (App.Dev) return Task.FromResult<Dictionary<string, object>>(null);
             return Task.Run(() =>
             {
                 try
@@ -568,10 +640,11 @@ namespace Pckit
 
     /// Обновление: скачать, проверить подпись и SHA-256, поменять exe местами (без PowerShell и сторонних скриптов).
     /// Файл лежит в папке, куда пишут только администраторы, и хеш проверяется ещё раз прямо перед заменой.
-    public static class Updater
+    public static partial class Updater
     {
         public static Task<string> Download(Dictionary<string, object> release, Action<int> progress)
         {
+            if (App.Dev) throw new InvalidOperationException("В тестовой сборке сеть отключена.");
             string url = J.S(release, "url"), sha256 = J.S(release, "sha256"), version = J.S(release, "version");
             if (url.StartsWith("/download/", StringComparison.Ordinal)) url = Telemetry.Base + url;   // относительная ссылка
             if (!(url.StartsWith(Telemetry.Base + "/download/", StringComparison.OrdinalIgnoreCase) ||
@@ -579,73 +652,37 @@ namespace Pckit
                 throw new Exception("адрес обновления не с сервера Nolagi");
             if (!UpdateSignature.Valid(version, sha256, J.S(release, "sig")))
                 throw new Exception("у обновления нет подписи автора. Скачайте новую версию с сайта nolagiapp.com");
-            string dir = Path.Combine(SafeDir.Base, "update");
-            Directory.CreateDirectory(dir);
-            foreach (var stale in Directory.GetFiles(dir, "Nolagi-update-*.exe")) { try { File.Delete(stale); } catch { } }
-            string tmp = Path.Combine(dir, "Nolagi-update-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
-            var tcs = new TaskCompletionSource<string>();
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            var wc = new WebClient();
-            wc.Headers[HttpRequestHeader.UserAgent] = "Nolagi/" + App.Version;
-            wc.DownloadProgressChanged += (s, e) => { if (progress != null) progress(e.ProgressPercentage); };
-            wc.DownloadFileCompleted += (s, e) =>
+            return Task.Run(() =>
             {
-                wc.Dispose();
-                if (e.Error != null) { tcs.SetException(e.Error); return; }
+                string dir = Path.Combine(SafeDir.Base, "update");
+                Directory.CreateDirectory(dir);
+                string tmp = Path.Combine(dir, "Nolagi-update-" + Guid.NewGuid().ToString("N") + ".exe");
                 try
                 {
-                    if (!SameHash(tmp, sha256))
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    var req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Timeout = 30000; req.ReadWriteTimeout = 30000; req.AllowAutoRedirect = false;
+                    req.UserAgent = "Nolagi/" + App.Version;
+                    using (var response = (HttpWebResponse)req.GetResponse())
+                    using (var input = response.GetResponseStream())
+                    using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
-                        try { File.Delete(tmp); } catch { }
-                        tcs.SetException(new Exception("файл обновления повреждён (контрольная сумма не совпала)"));
-                        return;
+                        if (response.StatusCode != HttpStatusCode.OK) throw new IOException("Сервер не выдал файл.");
+                        byte[] buffer = new byte[65536];
+                        int count; long total = 0;
+                        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                        {
+                            total += count;
+                            if (total > 64L * 1024 * 1024) throw new IOException("Файл больше допустимого размера.");
+                            output.Write(buffer, 0, count);
+                            if (progress != null && response.ContentLength > 0) progress((int)(total * 100 / response.ContentLength));
+                        }
                     }
-                    tcs.SetResult(tmp);
+                    UpdateFiles.Verify(tmp, sha256);
+                    return tmp;
                 }
-                catch (Exception ex) { tcs.SetException(ex); }
-            };
-            wc.DownloadFileAsync(new Uri(url), tmp);
-            return tcs.Task;
-        }
-
-        static bool SameHash(string file, string sha256)
-        {
-            return string.Equals(Hash.Sha256File(file), (sha256 ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// Работающий exe нельзя перезаписать, но можно переименовать: старый уходит в *.old, на его место встаёт новый.
-        /// При любой ошибке прежний файл возвращается на место.
-        public static void SwapFiles(string exe, string newExe, string sha256)
-        {
-            string fresh = exe + ".new", old = exe + ".old";
-            File.Copy(newExe, fresh, true);
-            if (!SameHash(fresh, sha256)) { File.Delete(fresh); throw new Exception("файл обновления изменился после скачивания"); }
-            try { File.Delete(old); } catch { old = exe + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".old"; }
-            File.Move(exe, old);
-            try { File.Move(fresh, exe); }
-            catch { File.Move(old, exe); throw; }
-            try { File.Delete(newExe); } catch { }
-        }
-
-        static string Self { get { return Process.GetCurrentProcess().MainModule.FileName; } }
-
-        public static void Install(string newExe, string sha256, bool restart, bool toTray)
-        {
-            string exe = Self;
-            SwapFiles(exe, newExe, sha256);
-            // /updated: новая копия подождёт, пока эта закроется
-            if (restart) Process.Start(new ProcessStartInfo(exe, "/updated" + (toTray ? " /tray" : "")) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
-        }
-
-        /// Прежняя версия после обновления больше не нужна.
-        public static void RemoveOld()
-        {
-            try
-            {
-                string exe = Self;
-                foreach (var f in Directory.GetFiles(Path.GetDirectoryName(exe), Path.GetFileName(exe) + "*.old")) { try { File.Delete(f); } catch { } }
-            }
-            catch { }
+                catch { UpdateFiles.Discard(tmp); throw; }
+            });
         }
     }
 

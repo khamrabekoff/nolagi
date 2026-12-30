@@ -2802,21 +2802,57 @@ function Get-HomeCleanPlan {
     foreach ($s in @($out.Sizes)) {
         if ([double]$s.SizeMb -gt 0) { $total += [double]$s.SizeMb; [void]$ids.Add([string]$s.Target.Id) }
     }
-    return [pscustomobject]@{ Ids = @($ids); TotalMb = $total }
+    return [pscustomobject]@{ Ids = @($ids); TotalMb = $total; Sizes = @($out.Sizes | Where-Object { $ids -contains $_.Target.Id }) }
+}
+
+# Используем тот же список и отпечаток, что Nolagi. Длинные списки пакетов прокручиваются.
+function Confirm-UiClean {
+    param([object[]]$Sizes)
+    $tokens = @{}
+    $lines = foreach ($size in $Sizes) {
+        if (-not $size.Token -and $size.Target.Kind -ne 'dism') { continue }
+        $tokens[$size.Target.Id] = $size.Token
+        $amount = if ($size.SizeMb -lt 0) { 'размер неизвестен' } else { Format-PckitSize $size.SizeMb }
+        ('{0} · {1}' -f $size.Target.Title, $amount)
+        ([string]$size.Where).Replace("`n", "`r`n")
+        ''
+    }
+    if (-not $tokens.Count) {
+        [void][System.Windows.Forms.MessageBox]::Show('Нет файлов для удаления.', 'pckit')
+        return
+    }
+    $review = New-Object System.Windows.Forms.Form
+    try {
+        $review.Text = 'Удалить выбранное? Вернуть нельзя.'
+        $review.Size = New-Object Drawing.Size(600,440)
+        $review.StartPosition = 'CenterParent'
+        $list = New-Object System.Windows.Forms.TextBox
+        $list.Multiline = $true; $list.ReadOnly = $true; $list.ScrollBars = 'Vertical'; $list.Dock = 'Fill'
+        $list.Text = $lines -join "`r`n"
+        $back = New-Object System.Windows.Forms.Button
+        $back.Text = 'Отмена'; $back.DialogResult = 'Cancel'; $back.Dock = 'Bottom'
+        $delete = New-Object System.Windows.Forms.Button
+        $delete.Text = 'Удалить'; $delete.DialogResult = 'OK'; $delete.Dock = 'Bottom'
+        $review.Controls.AddRange(@($list,$back,$delete))
+        $review.AcceptButton = $back; $review.CancelButton = $back
+        if ($review.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { return $tokens }
+    } finally { $review.Dispose() }
 }
 
 function Invoke-HomeCleanRun {
-    param([string[]]$Ids)
+    param([string[]]$Ids, [object[]]$Sizes)
+    $tokens = Confirm-UiClean $Sizes
+    if (-not $tokens) { return [pscustomobject]@{ FreedMb = 0; Results = @() } }
     $body = {
-        param($root, $ids)
+        param($root, $ids, $tokens)
         . (Join-Path $root 'engine\Common.ps1')
         . (Join-Path $root 'engine\Clean.ps1')
         $all = Get-PckitCleanTargets
-        $sel = @($all | Where-Object { $ids -contains $_.Id })
-        return (Invoke-PckitClean -Targets $sel -Run)
+        $sel = @($all | Where-Object { $tokens.ContainsKey($_.Id) })
+        return (Invoke-PckitClean -Targets $sel -Run -PreviewMap $tokens)
     }
     Write-UiLog ('чистка: ' + ($Ids -join ', '))
-    $res = (Invoke-Remote -Body $body -Arguments @($script:Root, $Ids))[0]
+    $res = (Invoke-Remote -Body $body -Arguments @($script:Root, $Ids, $tokens))[0]
     Write-UiLog ('чистка: освобождено {0} МБ' -f $res.FreedMb)
     return $res
 }
@@ -2929,7 +2965,7 @@ function Invoke-HomeClean {
 
         Invoke-EnsureBeforeSnapshot -SetText { param($t) Set-HomeProgress $t }
         Set-HomeProgress 'Очищаю...'
-        $res = Invoke-HomeCleanRun -Ids $plan.Ids
+        $res = Invoke-HomeCleanRun -Ids $plan.Ids -Sizes $plan.Sizes
         [void][System.Windows.Forms.MessageBox]::Show(
             ('Готово. Освобождено: {0}.' -f (Format-PckitSize $res.FreedMb)), 'pckit by odilbek',
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
@@ -3045,7 +3081,7 @@ function Invoke-HomeAll {
         }
         if ($clean.TotalMb -ge 1) {
             Set-HomeProgress 'Очищаю...'
-            $cr = Invoke-HomeCleanRun -Ids $clean.Ids
+            $cr = Invoke-HomeCleanRun -Ids $clean.Ids -Sizes $clean.Sizes
             [void]$summary.Add(('Чистка: освобождено {0}.' -f (Format-PckitSize $cr.FreedMb)))
         }
     } finally { Set-HomeProgress '' }
@@ -3114,7 +3150,7 @@ function Invoke-HomeWork {
         }
         if ($clean.TotalMb -ge 1) {
             Set-HomeProgress 'Очищаю...'
-            $cr = Invoke-HomeCleanRun -Ids $clean.Ids
+            $cr = Invoke-HomeCleanRun -Ids $clean.Ids -Sizes $clean.Sizes
             [void]$summary.Add(('Чистка: освобождено {0}.' -f (Format-PckitSize $cr.FreedMb)))
         }
     } finally { Set-HomeProgress '' }
@@ -3703,41 +3739,18 @@ $cleanRunButton.Add_Click({
                 'pckit by odilbek', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
             if ($d -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         }
-        $driversAsked = ($ids -contains 'drivers.old')
-        if ($ids -contains 'drivers.old') {
-            $cleanSummary.Text = 'Ищу старые версии драйверов...'
-            [System.Windows.Forms.Application]::DoEvents()
-            $old = @()
-            try {
-                $body = { param($root) . (Join-Path $root 'engine\Common.ps1'); . (Join-Path $root 'engine\Clean.ps1'); return @(Get-PckitOldDrivers) }
-                $old = @(Invoke-Remote -Body $body -Arguments @($script:Root) | Where-Object { $_ })
-            } catch { }
-            if (-not $old.Count) {
-                $ids = @($ids | Where-Object { $_ -ne 'drivers.old' })
-                [void][System.Windows.Forms.MessageBox]::Show('Старых версий драйверов нет — удалять нечего.', 'pckit by odilbek',
-                    [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
-            } else {
-                $lines = ($old | Select-Object -First 15 | ForEach-Object { '  • {0}: версия {1} (оставляю {2}), {3}' -f $_.Title, $_.Version, $_.Newest, (Format-PckitSize $_.SizeMb) }) -join "`r`n"
-                if ($old.Count -gt 15) { $lines += ("`r`n  … и ещё {0}" -f ($old.Count - 15)) }
-                $dq = [System.Windows.Forms.MessageBox]::Show(
-                    ("Удалю старые версии драйверов ({0}):`r`n`r`n{1}`r`n`r`nНовейшая версия каждого драйвера и всё, что сейчас используется устройствами, остаются. Удаление штатное (pnputil), без принудительного режима: если драйвер ещё нужен, Windows его не отдаст.`r`n`r`nОтменить нельзя — старую версию можно вернуть только установкой драйвера заново. Удалить?" -f $old.Count, $lines),
-                    'pckit by odilbek — старые драйверы', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning,
-                    [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-                if ($dq -ne [System.Windows.Forms.DialogResult]::Yes) { $ids = @($ids | Where-Object { $_ -ne 'drivers.old' }) }
-            }
-        }
-        if (-not $ids.Count -and $driversAsked) { Update-CleanSummary; return }
         if (-not $ids.Count) {
-            [void][System.Windows.Forms.MessageBox]::Show('Отметьте хотя бы один пункт.', 'pckit by odilbek',
-                [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+            [void][System.Windows.Forms.MessageBox]::Show('Отметьте хотя бы один пункт.', 'pckit')
             return
         }
-
-        $answer = [System.Windows.Forms.MessageBox]::Show(
-            ("Удалить содержимое {0} кэшей?`r`nОсвободится примерно {1}.`r`n`r`nЭто необратимо: корзину и кэши восстановить нельзя. Закройте браузеры, чтобы их кэш очистился полностью." -f $ids.Count, (Format-PckitSize $totalMb)),
-            'pckit by odilbek', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning,
-            [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-        if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $preview = {
+            param($root, $ids)
+            . (Join-Path $root 'engine\Common.ps1')
+            . (Join-Path $root 'engine\Clean.ps1')
+            Get-PckitCleanSizes -Targets @(Get-PckitCleanTargets | Where-Object { $ids -contains $_.Id })
+        }
+        $tokens = Confirm-UiClean @(Invoke-Remote -Body $preview -Arguments @($script:Root, $ids))
+        if (-not $tokens) { return }
 
         Invoke-EnsureBeforeSnapshot -SetText { param($t) $cleanSummary.Text = $t; [System.Windows.Forms.Application]::DoEvents() }
         $cleanRunButton.Enabled = $false
@@ -3745,21 +3758,22 @@ $cleanRunButton.Add_Click({
         [System.Windows.Forms.Application]::DoEvents()
         try {
             $body = {
-                param($root, $ids)
+                param($root, $tokens)
                 . (Join-Path $root 'engine\Common.ps1')
                 . (Join-Path $root 'engine\Clean.ps1')
                 $all = Get-PckitCleanTargets
-                $sel = @($all | Where-Object { $ids -contains $_.Id })
-                return (Invoke-PckitClean -Targets $sel -Run)
+                $sel = @($all | Where-Object { $tokens.ContainsKey($_.Id) })
+                return (Invoke-PckitClean -Targets $sel -Run -PreviewMap $tokens)
             }
-            $out = Invoke-Remote -Body $body -Arguments @($script:Root, $ids)
+            $out = Invoke-Remote -Body $body -Arguments @($script:Root, $tokens)
             $res = $out[0]
             $skipped = 0
             foreach ($r in @($res.Results)) { $skipped += [int]$r.Skipped }
+            $failures = @($res.Results | Where-Object { $_.Status -eq 'fail' } | ForEach-Object { $_.Message })
             $script:CleanCounted = $false
             Count-CleanSizes
             [void][System.Windows.Forms.MessageBox]::Show(
-                ("Освобождено: {0}.`r`nПропущено занятых файлов: {1} — это нормально." -f (Format-PckitSize $res.FreedMb), $skipped),
+                ("Освобождено: {0}.`r`nПропущено файлов: {1}.`r`n{2}" -f (Format-PckitSize $res.FreedMb), $skipped, ($failures -join "`r`n")),
                 'pckit by odilbek', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
         } catch {
             [void][System.Windows.Forms.MessageBox]::Show(('Ошибка очистки: ' + $_.Exception.Message), 'pckit by odilbek',

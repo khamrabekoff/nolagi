@@ -77,7 +77,7 @@ try {
     $fields = 'Severity', 'Title', 'Detail', 'FixAction', 'Hint', 'Link'
     $badF = @($real | Where-Object { $f = $_; @($fields | Where-Object { $f.PSObject.Properties.Name -notcontains $_ }).Count -gt 0 -or -not $f.Title })
     Assert-That 'SMART: находки на этом ПК имеют все поля' ($badF.Count -eq 0)
-    Assert-That 'SMART: пустые данные -> ничего' (@(Get-PckitDiskHealthFindings -Data $null).Count -eq 0 -and @(Get-PckitDiskHealthFindings -Data ([pscustomobject]@{ Disks = @(); PredictFailure = $false })).Count -eq 0)
+    Assert-That 'SMART: пустые данные не означают исправность' ((Get-PckitDiskHealthFindings -Data $null).Outcome -eq 'unknown' -and (Get-PckitDiskHealthFindings -Data ([pscustomobject]@{ Disks = @(); PredictFailure = $false })).Outcome -eq 'unknown')
 
     function New-TestDisk { param($Name = 'Test', $Health = 'Healthy', $Media = 'SSD', $Wear = $null, $Temp = $null) [pscustomobject]@{ Name = $Name; Health = $Health; Operational = 'OK'; MediaType = $Media; SizeGb = 500; Wear = $Wear; Temp = $Temp; ReadErrors = $null } }
     $f = @(Get-PckitDiskHealthFindings -Data ([pscustomobject]@{ Disks = @((New-TestDisk), (New-TestDisk -Name 'B' -Media 'HDD')); PredictFailure = $false }))

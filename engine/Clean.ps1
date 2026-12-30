@@ -36,6 +36,41 @@ function Get-PckitChromiumCachePaths {
     return $out.ToArray()
 }
 
+function Get-PckitStandardTempPath {
+    param([string]$Id)
+    # Не доверяем переменным TEMP, LOCALAPPDATA и SystemRoot при проверке разрешённой папки.
+    if ($Id -eq 'temp.user') { $base = [Environment]::GetFolderPath('LocalApplicationData') }
+    elseif ($Id -eq 'temp.windows') { $base = [Environment]::GetFolderPath('Windows') }
+    else { return '' }
+    if (-not $base) { return '' }
+    return [IO.Path]::Combine($base, 'Temp')
+}
+
+function Test-PckitCleanDirectory {
+    # Сначала проверяем предков сверху вниз. Нельзя даже начать обход через junction
+    # в корне кэша или над ним. Не принимаем относительные, сетевые и служебные пути.
+    param([string]$Path)
+    try {
+        if (-not [IO.Path]::IsPathRooted($Path)) { return $false }
+        if ([IO.Path]::DirectorySeparatorChar -eq '\' -and $Path -notmatch '^[a-z]:\\') { return $false }
+        $dir = [IO.DirectoryInfo]::new($Path)
+        if (-not $dir.Parent -or -not $dir.FullName.TrimEnd('\','/').Equals($Path.TrimEnd('\','/'), [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $parents = [Collections.Stack]::new()
+        while ($dir) { $parents.Push($dir.FullName); $dir = $dir.Parent }
+        while ($parents.Count) {
+            $attr = [IO.File]::GetAttributes($parents.Pop())
+            if (($attr -band [IO.FileAttributes]::ReparsePoint) -or -not ($attr -band [IO.FileAttributes]::Directory)) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Test-PckitStandardTemp {
+    param([string]$Id, [string]$Path)
+    $standard = Get-PckitStandardTempPath $Id
+    return ($standard -and $Path -and $Path.TrimEnd('\').Equals($standard, [StringComparison]::OrdinalIgnoreCase) -and (Test-PckitCleanDirectory $Path))
+}
+
 function Get-PckitCleanTargets {
     $steamRoot = $null
     $steamShader = $null
@@ -77,13 +112,16 @@ function Get-PckitCleanTargets {
         & $add $Id $Group $Title $What $existing $Risk $Admin $Kind $Note $Patterns $Link
     }
 
-    & $add 'temp.user' 'Временные файлы' 'Временные файлы программ' `
-        'Сюда пишут установщики и программы. Удаление безопасно: активные файлы пропускаются.' `
-        @($env:TEMP) 'low' $false
-
-    & $add 'temp.windows' 'Временные файлы' 'Временная папка Windows' `
-        'Служебный Temp самой Windows. Безопасно, но нужны права администратора.' `
-        @((Join-Path $env:SystemRoot 'Temp')) 'low' $true
+    foreach ($id in 'temp.user','temp.windows') {
+        $system = $id -eq 'temp.windows'
+        $path = if ($system) { Join-Path $env:SystemRoot 'Temp' } else { $env:TEMP }
+        $title = if ($system) { 'Временная папка Windows' } else { 'Временные файлы программ' }
+        if (Test-PckitStandardTemp -Id $id -Path $path) {
+            & $add $id 'Временные файлы' $title 'Только файлы, созданные и изменённые больше 24 часов назад. Занятые и защищённые файлы останутся.' @($path) 'medium' $system
+        } else {
+            & $add $id 'Временные файлы' $title 'Только просмотр. Папка не совпадает со стандартной Temp или недоступна. Удалять здесь файлы Nolagi не будет.' @($path) 'medium' $system 'info'
+        }
+    }
 
     & $add 'updates.download' 'Обновления' 'Кэш скачанных обновлений Windows' `
         'Уже установленные обновления остаются; удаляется только скачанное. Освобождает чаще всего 1–5 ГБ.' `
@@ -270,12 +308,20 @@ function Remove-PckitCleanDuplicates {
     param([object[]]$Targets)
     $taken = New-Object System.Collections.ArrayList
     $out = New-Object System.Collections.ArrayList
+    # Если Temp перенесена, соседняя категория очистки не должна включать её файлы.
+    $reserved = @($Targets | Where-Object { $_.Kind -eq 'info' -and $_.Id -in 'temp.user','temp.windows' } |
+        ForEach-Object { $_.Paths } | Where-Object { $_ })
     foreach ($t in @($Targets)) {
         if ($t.Kind -notin 'dir', 'files') { [void]$out.Add($t); continue }
         $kept = @()
         foreach ($p in @($t.Paths)) {
             $full = Resolve-PckitPath ([string]$p)
             $dup = $false
+            foreach ($excluded in $reserved) {
+                if ($full -ieq (Resolve-PckitPath $excluded) -or (Test-PckitUnderRoot -Path $full -Root $excluded) -or
+                    (Test-PckitUnderRoot -Path $excluded -Root $full)) { $dup = $true; break }
+            }
+            if ($dup) { continue }
             foreach ($q in $taken) {
                 if ($full -ieq $q.Path -or ($q.Kind -eq 'dir' -and (Test-PckitUnderRoot -Path $full -Root $q.Path))) { $dup = $true; break }
             }
@@ -289,64 +335,102 @@ function Remove-PckitCleanDuplicates {
     return $out.ToArray()
 }
 
-function Get-PckitMatchingFiles {
-    # файлы прямо в папке (не рекурсивно), подходящие под любую из масок
-    param([string]$Folder, [string[]]$Patterns)
-
-    if (-not $Patterns -or $Patterns.Count -eq 0) { return @() }
-    return @(Get-ChildItem -LiteralPath $Folder -File -Force -ErrorAction SilentlyContinue |
-            Where-Object {
-                $n = $_.Name
-                foreach ($pat in $Patterns) { if ($n -like $pat) { return $true } }
-                return $false
-            })
-}
-
 function Get-PckitCleanSize {
-    param($Target)
-
+    # Для подтверждения клиенту нужны только описание и отпечаток списка.
+    # Сами имена файлов остаются в памяти этого процесса, а при удалении строятся заново.
+    param($Target, [switch]$ForRemoval)
+    $temp = $Target.Id -in 'temp.user','temp.windows'
+    $canDelete = $Target.Kind -in 'dir','files','drivers','recycle'
+    # Подмена Kind у информационной записи не должна превратить произвольную папку в Temp.
+    if ($temp) {
+        $canDelete = ($Target.Kind -eq 'dir' -and @($Target.Paths).Count -eq 1 -and
+            (Test-PckitStandardTemp -Id $Target.Id -Path $Target.Paths[0]))
+    }
+    $stamp = [Collections.Generic.List[string]]::new()
+    $items = [Collections.ArrayList]::new()
+    $places = [Collections.Generic.List[string]]::new()
+    $bytes = 0.0; $count = 0; $unknown = $false
+    $limit = [datetime]::UtcNow.AddHours(-24)
     if ($Target.Kind -eq 'recycle') {
+        $places.Add('Корзина текущего пользователя на всех дисках')
         try {
             $shell = New-Object -ComObject Shell.Application
             $bin = $shell.Namespace(10)
-            $sum = 0
-            if ($bin) {
-                foreach ($item in @($bin.Items())) { $sum += [double]$item.Size }
+            foreach ($item in @($bin.Items())) {
+                $bytes += [double]$item.Size
+                $count++
+                $stamp.Add(('{0}|{1}|{2}' -f $item.Path, $item.Size, $item.ModifyDate))
             }
-            return [pscustomobject]@{ SizeMb = [math]::Round($sum / 1MB, 1); Files = @($bin.Items()).Count }
-        } catch {
-            return [pscustomobject]@{ SizeMb = 0; Files = 0 }
+        } catch { $unknown = $true; $canDelete = $false }
+    } elseif ($Target.Kind -eq 'dism') {
+        $unknown = $true
+    } elseif ($Target.Kind -eq 'drivers') {
+        foreach ($o in @(Get-PckitOldDrivers | Sort-Object Published)) {
+            $description = ('{0} · {1} · {2} · версия {3} · {4} МБ' -f $o.Published, $o.Inf, $o.Title, $o.Version, $o.SizeMb) + (' · останется {0}' -f $o.Newest)
+            $places.Add($description + "`n" + $o.Folder)
+            $stamp.Add(('{0}|{1}|{2}' -f $description, $o.Folder, $o.Newest))
+            $bytes += [double]$o.SizeMb * 1MB
+            $count++
+            if ($ForRemoval) { [void]$items.Add($o) }
         }
-    }
-
-    if ($Target.Kind -eq 'dism') {
-        # размер хранилища компонентов заранее не посчитать
-        return [pscustomobject]@{ SizeMb = -1; Files = 0 }
-    }
-
-    if ($Target.Kind -eq 'drivers') {
-        $old = @(Get-PckitOldDrivers)
-        $mb = ($old | Measure-Object -Property SizeMb -Sum).Sum
-        if (-not $mb) { $mb = 0 }
-        return [pscustomobject]@{ SizeMb = [math]::Round($mb, 1); Files = $old.Count }
-    }
-
-    $sum = 0.0
-    $count = 0
-    foreach ($path in @($Target.Paths)) {
-        $resolved = Resolve-PckitPath $path
-        if (-not $resolved -or -not (Test-Path -LiteralPath $resolved)) { continue }
-        try {
-            if ($Target.Kind -eq 'files') {
-                $files = @(Get-PckitMatchingFiles -Folder $resolved -Patterns $Target.Patterns)
-            } else {
-                $files = Get-ChildItem -LiteralPath $resolved -Recurse -File -Force -ErrorAction SilentlyContinue
+    } else {
+        foreach ($path in @($Target.Paths)) {
+            $root = if ($temp) { [string]$path } else { Resolve-PckitPath $path }
+            if (-not (Test-PckitCleanDirectory $root) -or -not (Test-PckitSafePath -Path $root -AllowSystem).Safe) {
+                if ($temp) { $places.Add($root); $unknown = $true; $canDelete = $false }
+                continue
             }
-            $sum += ($files | Measure-Object -Property Length -Sum).Sum
-            $count += @($files).Count
-        } catch { }
+            $places.Add($root)
+            $stack = [Collections.Stack]::new()
+            $stack.Push([IO.DirectoryInfo]::new($root))
+            while ($stack.Count) {
+                $directory = $stack.Pop()
+                if (-not (Test-PckitCleanDirectory $directory.FullName)) { continue }
+                try { $children = $directory.GetFileSystemInfos() }
+                catch { if ($directory.FullName -eq $root -and $temp) { $unknown = $true; $canDelete = $false }; continue }
+                foreach ($item in $children) {
+                    try {
+                        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                        if ($item -is [IO.DirectoryInfo]) {
+                            if ($Target.Kind -ne 'files') { $stack.Push($item) }
+                            continue
+                        }
+                        if ($Target.Kind -eq 'files') {
+                            $match = $false
+                            foreach ($pat in $Target.Patterns) { if ($item.Name -like $pat) { $match = $true; break } }
+                            if (-not $match) { continue }
+                        }
+                        # Созданный сегодня файл может иметь старую дату изменения (например, после распаковки).
+                        if ($canDelete) {
+                            if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) { continue }
+                            if ($temp -and ($item.CreationTimeUtc -ge $limit -or $item.LastWriteTimeUtc -ge $limit)) { continue }
+                            $stamp.Add(('{0}|{1}|{2}|{3}' -f $item.FullName, $item.Length, $item.CreationTimeUtc.Ticks, $item.LastWriteTimeUtc.Ticks))
+                            if ($ForRemoval) { [void]$items.Add($item) }
+                        }
+                        $bytes += $item.Length
+                        $count++
+                    } catch { continue }
+                }
+            }
+        }
+        if ($Target.Kind -eq 'files') { $places.Add('Только файлы по маскам ' + ($Target.Patterns -join ', ')) }
+        if ($temp -and !$places.Count) { $places.Add('Путь не задан'); $unknown = $true }
     }
-    return [pscustomobject]@{ SizeMb = [math]::Round($sum / 1MB, 1); Files = $count }
+    $token = ''
+    if ($canDelete -and $count -and !$unknown) {
+        $stamp.Sort([StringComparer]::Ordinal)
+        $data = [string]$Target.Id + "`n" + $Target.Kind + "`n" + ($places -join "`n") + "`n" + ($stamp -join "`n")
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $token = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($data))).Replace('-','') }
+        finally { $hash.Dispose() }
+    }
+    [pscustomobject]@{
+        SizeMb = if ($unknown) { -1 } else { [math]::Round($bytes / 1MB, 1) }
+        Files = $count
+        Where = $places -join "`n"
+        Token = $token
+        Items = $items.ToArray()
+    }
 }
 
 function Get-PckitCleanSizes {
@@ -359,104 +443,36 @@ function Get-PckitCleanSizes {
                 Target = $t
                 SizeMb = $size.SizeMb
                 Files  = $size.Files
+                Where  = $size.Where
+                Token  = $size.Token
             })
     }
     return $result.ToArray()
 }
 
-# удалить содержимое папки, не заходя в junction/symlink на любой глубине (они удаляются как ссылки):
-# Remove-Item -Recurse в Windows PowerShell 5.1 может пройти по вложенной ссылке и стереть чужие файлы.
-# Файлы удаляются по одному — занятый пропускается, остальное в той же папке всё равно чистится.
-function Remove-PckitTreeContent {
-    param([string]$Path)
+# Работаем только с объектами из проверенного списка. Не заходим в новые папки,
+# не снимаем защиту от записи и не удаляем даже сами ссылки или пустые каталоги.
+function Remove-PckitReviewedFiles {
+    param([object[]]$Items, [switch]$Temp)
     $bytes = 0.0; $deleted = 0; $skipped = 0
-    foreach ($item in @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
+    $limit = [datetime]::UtcNow.AddHours(-24)
+    foreach ($file in $Items) {
         try {
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) }
-                else { [IO.File]::Delete($item.FullName) }
-                $deleted++
-                continue
+            if (-not (Test-PckitCleanDirectory $file.DirectoryName)) { $skipped++; continue }
+            $now = [IO.FileInfo]::new($file.FullName)
+            if (-not $now.Exists -or
+                ($now.Attributes -band ([IO.FileAttributes]::ReadOnly -bor [IO.FileAttributes]::ReparsePoint)) -or
+                $now.Length -ne $file.Length -or $now.LastWriteTimeUtc -ne $file.LastWriteTimeUtc -or
+                $now.CreationTimeUtc -ne $file.CreationTimeUtc -or
+                ($Temp -and ($now.LastWriteTimeUtc -ge $limit -or $now.CreationTimeUtc -ge $limit))) {
+                $skipped++; continue
             }
-            if ($item.PSIsContainer) {
-                $sub = Remove-PckitTreeContent -Path $item.FullName
-                $bytes += $sub.Bytes; $deleted += $sub.Deleted; $skipped += $sub.Skipped
-                if ($sub.Skipped -eq 0) {
-                    try { [IO.Directory]::Delete($item.FullName, $false); $deleted++ } catch { $skipped++ }
-                }
-            } else {
-                $size = [double]$item.Length
-                if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) { $item.Attributes = $item.Attributes -bxor [IO.FileAttributes]::ReadOnly }
-                [IO.File]::Delete($item.FullName)
-                $bytes += $size
-                $deleted++
-            }
-        } catch {
-            $skipped++
-        }
-    }
-    return [pscustomobject]@{ Bytes = $bytes; Deleted = $deleted; Skipped = $skipped }
-}
-
-function Remove-PckitFolderContent {
-    param([string]$Path)
-
-    $freed = 0.0
-    $deleted = 0
-    $skipped = 0
-
-    $resolved = Resolve-PckitPath $Path
-    if (-not $resolved -or -not (Test-Path -LiteralPath $resolved)) {
-        return [pscustomobject]@{ FreedMb = 0; Deleted = 0; Skipped = 0 }
-    }
-
-    $guard = Test-PckitSafePath -Path $resolved -AllowSystem
-    if (-not $guard.Safe) {
-        throw ('чистка отменена: {0} ({1})' -f $guard.Reason, $resolved)
-    }
-
-    $r = Remove-PckitTreeContent -Path $resolved
-    $freed = $r.Bytes; $deleted = $r.Deleted; $skipped = $r.Skipped
-    return [pscustomobject]@{
-        FreedMb = [math]::Round($freed / 1MB, 1)
-        Deleted = $deleted
-        Skipped = $skipped
-    }
-}
-
-function Remove-PckitFilesByPattern {
-    # удаляет только файлы по маскам прямо в папке (не рекурсивно); занятые пропускает
-    param([string]$Path, [string[]]$Patterns)
-
-    $freed = 0.0
-    $deleted = 0
-    $skipped = 0
-
-    $resolved = Resolve-PckitPath $Path
-    if (-not $resolved -or -not (Test-Path -LiteralPath $resolved)) {
-        return [pscustomobject]@{ FreedMb = 0; Deleted = 0; Skipped = 0 }
-    }
-
-    $guard = Test-PckitSafePath -Path $resolved -AllowSystem
-    if (-not $guard.Safe) {
-        throw ('чистка отменена: {0} ({1})' -f $guard.Reason, $resolved)
-    }
-
-    foreach ($file in @(Get-PckitMatchingFiles -Folder $resolved -Patterns $Patterns)) {
-        try {
-            $size = $file.Length
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
-            $freed += [double]$size
+            [IO.File]::Delete($now.FullName)
+            $bytes += $file.Length
             $deleted++
-        } catch {
-            $skipped++
-        }
+        } catch { $skipped++ }
     }
-    return [pscustomobject]@{
-        FreedMb = [math]::Round($freed / 1MB, 1)
-        Deleted = $deleted
-        Skipped = $skipped
-    }
+    return [pscustomobject]@{ FreedMb = [math]::Round($bytes / 1MB, 1); Deleted = $deleted; Skipped = $skipped }
 }
 
 function Invoke-PckitDismCleanup {
@@ -474,7 +490,9 @@ function Invoke-PckitDismCleanup {
 function Invoke-PckitClean {
     param(
         [object[]]$Targets,
-        [switch]$Run
+        [switch]$Run,
+        [string]$PreviewToken,
+        [hashtable]$PreviewMap
     )
 
     $results = New-Object System.Collections.ArrayList
@@ -489,8 +507,20 @@ function Invoke-PckitClean {
 
         if ($Run) {
             try {
+                $temp = $t.Id -in 'temp.user','temp.windows'
+                if ($temp -and ($t.Kind -ne 'dir' -or @($t.Paths).Count -ne 1 -or
+                    -not (Test-PckitStandardTemp -Id $t.Id -Path $t.Paths[0]))) {
+                    throw 'Это не стандартная папка Temp. Ничего не удалено.'
+                }
+                if ($t.Kind -notin 'info', 'dism') {
+                    $expected = if ($null -ne $PreviewMap) { $PreviewMap[$t.Id] } else { $PreviewToken }
+                    if (-not $expected) { throw 'Сначала посмотрите список файлов. Ничего не удалено.' }
+                    $before = Get-PckitCleanSize -Target $t -ForRemoval
+                    if (-not $before.Token -or $expected -cne $before.Token) {
+                        throw 'Список изменился. В этой категории ничего не удалено. Проверьте её снова.'
+                    }
+                }
                 if ($t.Kind -eq 'recycle') {
-                    $before = Get-PckitCleanSize -Target $t
                     Clear-RecycleBin -Force -ErrorAction Stop
                     $freed = [double]$before.SizeMb
                     $deleted = $before.Files
@@ -499,11 +529,11 @@ function Invoke-PckitClean {
                     $status = 'skip'
                     $message = 'удаляется через Параметры Windows'
                 } elseif ($t.Kind -eq 'drivers') {
-                    $r = Remove-PckitOldDrivers -Run
+                    $r = Remove-PckitOldDrivers -Run -Reviewed $before.Items
                     $freed = $r.FreedMb
                     $deleted = $r.Deleted
                     $skipped = $r.Skipped
-                    $status = if ($r.Deleted -gt 0 -or $r.Skipped -eq 0) { 'ok' } else { 'fail' }
+                    $status = if ($r.Skipped -eq 0) { 'ok' } elseif ($r.Deleted) { 'partial' } else { 'fail' }
                     if ($r.Skipped -gt 0) { $message = ('Windows не дала удалить: {0} (они ещё нужны устройствам)' -f $r.Skipped) }
                 } elseif ($t.Kind -eq 'dism') {
                     $r = Invoke-PckitDismCleanup
@@ -515,23 +545,14 @@ function Invoke-PckitClean {
                         $status = 'fail'
                         $message = ('Dism.exe завершился с кодом {0}' -f $r.ExitCode)
                     }
-                } elseif ($t.Kind -eq 'files') {
-                    foreach ($path in @($t.Paths)) {
-                        $r = Remove-PckitFilesByPattern -Path $path -Patterns $t.Patterns
-                        $freed += $r.FreedMb
-                        $deleted += $r.Deleted
-                        $skipped += $r.Skipped
-                    }
-                    $status = 'ok'
-                } else {
-                    foreach ($path in @($t.Paths)) {
-                        $r = Remove-PckitFolderContent -Path $path
-                        $freed += $r.FreedMb
-                        $deleted += $r.Deleted
-                        $skipped += $r.Skipped
-                    }
-                    $status = 'ok'
-                }
+                } elseif ($t.Kind -in 'dir','files') {
+                    $r = Remove-PckitReviewedFiles -Items $before.Items -Temp:$temp
+                    $freed = $r.FreedMb
+                    $deleted = $r.Deleted
+                    $skipped = $r.Skipped
+                    $status = if ($skipped -gt 0) { 'partial' } else { 'ok' }
+                    if ($skipped) { $message = ('Заняты или изменились после проверки. Пропущено файлов — {0}.' -f $skipped) }
+                } else { throw 'Неизвестный вид очистки. Ничего не удалено.' }
             } catch {
                 $status = 'fail'
                 $message = $_.Exception.Message
@@ -577,7 +598,8 @@ function Get-PckitDriversInUse {
         foreach ($d in @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop)) {
             if ($d.InfName) { [void]$set.Add([string]$d.InfName) }
         }
-    } catch { }
+    } catch { return $null }
+    if ($set.Count -eq 0) { return $null }
     return , $set
 }
 
@@ -633,7 +655,9 @@ function Select-PckitOldDrivers {
 
 function Get-PckitOldDrivers {
     if (-not (Test-PckitAdmin)) { return @() }
-    $old = @(Select-PckitOldDrivers -Packages @(Get-PckitDriverPackages) -InUse (Get-PckitDriversInUse))
+    $active = Get-PckitDriversInUse
+    if ($null -eq $active) { return @() }
+    $old = @(Select-PckitOldDrivers -Packages @(Get-PckitDriverPackages) -InUse $active)
     foreach ($o in $old) {
         if ($o.Folder -and (Test-Path -LiteralPath $o.Folder)) {
             $sum = (Get-ChildItem -LiteralPath $o.Folder -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
@@ -663,14 +687,19 @@ function Get-PckitOldDriversCached {
 }
 
 function Remove-PckitOldDrivers {
-    param([switch]$Run)
-    $old = @(Get-PckitOldDrivers)
+    param([switch]$Run, [object[]]$Reviewed)
+    # Не запрашиваем другой список после проверки отпечатка.
+    if ($Run) {
+        if (-not $Reviewed.Count) { throw 'Не подтверждён список драйверов.' }
+        $old = $Reviewed
+    } else { $old = @(Get-PckitOldDrivers) }
     $freed = 0.0; $deleted = 0; $skipped = 0
     $items = New-Object System.Collections.ArrayList
     foreach ($o in $old) {
         $status = 'dry'; $msg = ''
         if ($Run) {
-            $pnputil = Join-Path $env:SystemRoot 'System32\pnputil.exe'
+            if ($o.Published -notmatch '^oem\d+\.inf$') { throw 'Неожиданное имя пакета драйвера.' }
+            $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
             $out = Invoke-PckitNative -WithErrors { & $pnputil /delete-driver $o.Published }
             if ($LASTEXITCODE -eq 0) { $status = 'ok'; $deleted++; $freed += $o.SizeMb }
             else { $status = 'skip'; $skipped++; $msg = (($out | Out-String).Trim() -split "`r?`n" | Select-Object -Last 1) }

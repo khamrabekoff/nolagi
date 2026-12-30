@@ -1,0 +1,91 @@
+﻿#Requires -Version 5.1
+# Только одноразовая Windows GitHub Actions. Работаем в своей папке и не вызываем pnputil.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Только для GitHub Actions' }
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repo 'engine\Common.ps1')
+. (Join-Path $repo 'engine\Clean.ps1')
+function Assert-CleanTest($Ok, $Reason) { if (-not $Ok) { throw $Reason } }
+$box = Join-Path $env:RUNNER_TEMP ('NolagiClean-' + [guid]::NewGuid().ToString('N'))
+$standard = Join-Path $box 'Local\Temp'
+$custom = Join-Path $box 'Работа [1]'
+$protected = Join-Path $custom 'important.txt'
+[void][IO.Directory]::CreateDirectory($custom)
+[void][IO.Directory]::CreateDirectory((Join-Path $standard 'sub'))
+[IO.File]::WriteAllBytes($protected, [byte[]]::new(1MB))
+$old = [datetime]::UtcNow.AddDays(-3)
+[IO.File]::SetCreationTimeUtc($protected, $old)
+[IO.File]::SetLastWriteTimeUtc($protected, $old)
+$env:TEMP = $custom
+$target = Get-PckitCleanTargets | Where-Object Id -eq 'temp.user'
+Assert-CleanTest ($target.Kind -eq 'info') 'Нестандартный Temp должен быть только для просмотра'
+$preview = Get-PckitCleanSize $target
+Assert-CleanTest ($preview.SizeMb -eq 1 -and !$preview.Token -and $preview.Where -eq $custom) 'Для перенесённого Temp нужны путь и размер'
+$target.Kind = 'dir'
+$r = Invoke-PckitClean -Targets @($target) -Run
+Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and [IO.File]::Exists($protected)) 'Движок повторно проверяет Temp'
+Assert-CleanTest ((Get-PckitStandardTempPath 'temp.user') -eq [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'Temp')) 'Пользовательский Temp не зависит от TEMP'
+Assert-CleanTest ((Get-PckitStandardTempPath 'temp.windows') -eq [IO.Path]::Combine([Environment]::GetFolderPath('Windows'), 'Temp')) 'Системный Temp не зависит от TEMP'
+
+# Подменяем только корень, оба вида Temp обязаны фильтровать возраст по одним и тем же правилам.
+function Get-PckitStandardTempPath([string]$Id) { return $standard }
+$env:TEMP = $standard
+foreach ($id in 'temp.user','temp.windows') {
+    $target = [pscustomobject]@{ Id = $id; Kind = 'dir'; Paths = @($standard); Patterns = @() }
+    $files = @('old','new','copied','edited','readonly')
+    foreach ($name in $files) {
+        $file = Join-Path $standard "sub\$id-$name"
+        [IO.File]::WriteAllText($file, 'test')
+        if ($name -notin 'new','copied') { [IO.File]::SetCreationTimeUtc($file, $old) }
+        if ($name -notin 'new','edited') { [IO.File]::SetLastWriteTimeUtc($file, $old) }
+        if ($name -eq 'readonly') { [IO.File]::SetAttributes($file, [IO.FileAttributes]::ReadOnly) }
+    }
+    $preview = Get-PckitCleanSize $target
+    Assert-CleanTest ($preview.Files -eq 1 -and $preview.Token) "$id учитывает только старые файлы"
+    $r = Invoke-PckitClean -Targets @($target) -Run -PreviewToken $preview.Token
+    Assert-CleanTest ($r.Results[0].Deleted -eq 1) "Должен удалиться один файл $id"
+    foreach ($name in $files) {
+        $file = Join-Path $standard "sub\$id-$name"
+        Assert-CleanTest ([IO.File]::Exists($file) -eq ($name -ne 'old')) "Неверный итог $id $name"
+    }
+}
+$link = Join-Path $standard 'link'
+New-Item -ItemType Junction -Path $link -Target $custom | Out-Null
+$inside = Join-Path $custom 'nested'
+[void][IO.Directory]::CreateDirectory($inside)
+[IO.File]::WriteAllText((Join-Path $inside 'x'), 'keep')
+foreach ($rootPath in @($link, (Join-Path $link 'nested'))) {
+    foreach ($kind in 'dir','files') {
+        $t = [pscustomobject]@{ Id = 't.cache'; Kind = $kind; Paths = @($rootPath); Patterns = @('*') }
+        Assert-CleanTest (!(Get-PckitCleanSize $t).Token) "Нельзя выбирать ссылку или путь под ней $rootPath"
+        $r = Invoke-PckitClean -Targets @($t) -Run
+        Assert-CleanTest ($r.Results[0].Status -ne 'ok') 'Переход по ссылке'
+    }
+}
+$stale = [pscustomobject]@{ Id = 't.cache'; Kind = 'dir'; Paths = @($standard); Patterns = @() }
+$preview = Get-PckitCleanSize $stale
+Assert-CleanTest ($preview.Token.Length -eq 64) 'Получен отпечаток просмотра'
+$r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken ''
+Assert-CleanTest ($r.Results[0].Status -ne 'ok') 'Пустое подтверждение не принимается'
+$extra = Join-Path $standard 'extra'
+[IO.File]::WriteAllText($extra, 'added after review')
+$r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken $preview.Token
+Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and [IO.File]::Exists($extra)) 'Список изменился после просмотра'
+Assert-CleanTest ([IO.File]::Exists($protected) -and [IO.File]::Exists((Join-Path $inside 'x')) -and [IO.Directory]::Exists($link)) 'Ссылка, её цель и вложенные файлы должны остаться'
+
+# Для драйверов подтверждаются конкретные пакеты и версии. Настоящая утилита не запускается.
+$script:driver = [pscustomobject]@{ Published = 'oem76.inf'; Inf = 'video.inf'; Title = 'Example (Display)'; Version = '1.2'; Newest = '1.3'; Folder = 'C:\Example'; SizeMb = 42 }
+function Get-PckitOldDrivers { return $script:driver }
+$script:nativeCalls = 0
+function Invoke-PckitNative { $script:nativeCalls++; throw 'Попытка удаления пакета' }
+$drivers = [pscustomobject]@{ Id = 'drivers.old'; Kind = 'drivers'; Paths = @() }
+$preview = Get-PckitCleanSize $drivers
+foreach ($field in 'oem76.inf','video.inf','Example (Display)','1.2','42','C:\Example') {
+    Assert-CleanTest ($preview.Where.Contains($field)) "В списке драйверов нет $field"
+}
+$script:driver.Version = '1.1'
+$r = Invoke-PckitClean -Targets @($drivers) -Run -PreviewToken $preview.Token
+Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and $script:nativeCalls -eq 0) 'Изменённый пакет нельзя удалять'
+$r = Invoke-PckitClean -Targets @($drivers) -Run
+Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and $script:nativeCalls -eq 0) 'Необходимо подтверждение списка'
+Write-Host 'PASS: Temp, ссылки, повторная проверка списка, старые драйверы'

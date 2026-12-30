@@ -57,37 +57,60 @@ namespace Pckit
 
         // ---------------------------------------------------------------- фоновое обновление
 
-        string stagedUpdate, stagedSha;
+        string stagedUpdate;
+        Dictionary<string, object> stagedOffer;
+        int updateGeneration;
 
-        /// Скачивает новую версию заранее. true — программа была в трее без дела и уже перезапускается обновлённой.
+        void DiscardStaged()
+        {
+            ++updateGeneration;
+            UpdateFiles.Discard(stagedUpdate);
+            stagedUpdate = null;
+            stagedOffer = null;
+        }
+
         async Task<bool> PrepareUpdate(Dictionary<string, object> rel)
         {
-            if (!cfg.AutoUpdate || App.Dev || !SafeDir.Elevated) return false;
-            string sha = J.S(rel, "sha256");
-            if (stagedUpdate == null || stagedSha != sha)
+            if (!cfg.AutoUpdate || App.Dev || !Install.IsInstalledCopy || !SafeDir.Elevated || Updater.Blocked(J.S(rel, "version"))) return false;
+            int generation = updateGeneration;
+            if (stagedUpdate == null)
             {
-                try { stagedUpdate = await Updater.Download(rel, null); stagedSha = sha; }
-                catch (Exception ex) { stagedUpdate = null; Log.Write("update", ex.Message); return false; }   // останется кнопка «Обновить»
+                string file;
+                try { file = await Updater.Download(rel, null); }
+                catch (Exception ex) { Log.Write("update", ex.Message); return false; }
+                if (!cfg.AutoUpdate || generation != updateGeneration || reallyExit || !Updater.SameOffer(rel, availableUpdate))
+                {
+                    UpdateFiles.Discard(file);
+                    return false;
+                }
+                stagedUpdate = file;
+                stagedOffer = rel;
             }
-            bool idle = !IsVisible && !Busy && gm.Game == null && (match == null || !match.InGame) && !quickRunning && (tracker == null || !tracker.Recording);
-            if (!idle || reallyExit) return false;
-            string file = stagedUpdate;
-            stagedUpdate = null;
-            try { Updater.Install(file, sha, true, true); }
-            catch (Exception ex) { Telemetry.Error("update", ex.Message); return false; }
+            return InstallIfIdle();
+        }
+
+        bool InstallIfIdle()
+        {
+            if (shell == null || IsVisible || Busy || gm.Game != null || (match != null && match.InGame) ||
+                quickRunning || (tracker != null && tracker.Recording) || reallyExit || !QueueAutomatic(true)) return false;
             reallyExit = true;
             Application.Current.Shutdown();
             return true;
         }
 
-        /// Окно закрывают: ставим скачанную версию, запустится она уже в следующий раз.
+        bool QueueAutomatic(bool restart)
+        {
+            if (stagedUpdate == null || sessionEnding || !cfg.AutoUpdate || !Settings.AllowsUpdate() ||
+                !Updater.SameOffer(stagedOffer, availableUpdate) || Updater.Blocked(J.S(stagedOffer, "version"))) return false;
+            try { Updater.Queue(stagedUpdate, stagedOffer, restart, restart, true); return true; }
+            catch (Exception ex) { Telemetry.Error("update", ex.Message); return false; }
+            finally { DiscardStaged(); }
+        }
+
         void InstallStagedOnExit()
         {
-            if (stagedUpdate == null || sessionEnding) return;   // при выключении ПК файлы не трогаем: процесс могут оборвать
-            string file = stagedUpdate;
-            stagedUpdate = null;
-            try { Updater.Install(file, stagedSha, false, false); }
-            catch (Exception ex) { Log.Write("update", ex.Message); }
+            if (updateTimer != null) updateTimer.Stop();
+            if (!QueueAutomatic(false)) DiscardStaged();
         }
 
         // ---------------------------------------------------------------- страница
@@ -162,7 +185,15 @@ namespace Pckit
             // ---- обновления
             var upd = new StackPanel();
             upd.Children.Add(PrefCheck("Обновлять Nolagi автоматически", "Новая версия скачивается заранее и ставится, когда вы закрываете программу. Подпись автора проверяется перед установкой.",
-                cfg.AutoUpdate, on => { cfg.AutoUpdate = on; if (cfg.Save()) return true; cfg.AutoUpdate = !on; return false; }));
+                cfg.AutoUpdate, on =>
+                {
+                    cfg.AutoUpdate = on;
+                    if (!on) DiscardStaged();
+                    if (availableUpdate != null && bannerHost != null) ShowUpdateBanner(availableUpdate);
+                    if (cfg.Save()) return true;
+                    cfg.AutoUpdate = !on;
+                    return false;
+                }));
             upd.Children.Add(PrefCheck("Уведомлять об обновлениях", "Уведомление Windows, если Nolagi свёрнут в трей: вышла новая версия или программа обновилась сама.",
                 cfg.NotifyUpdates, on => { cfg.NotifyUpdates = on; if (cfg.Save()) return true; cfg.NotifyUpdates = !on; return false; }));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };

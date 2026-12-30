@@ -96,7 +96,8 @@ try {
     $sz = Get-PckitCleanSize -Target $filesT
     Check "files: размер считает только совпавшие (2 файла)" ($sz.Files -eq 2) ('Files=' + $sz.Files)
 
-    $r = Invoke-PckitClean -Targets @($chromeT, $filesT, $infoT) -Run
+    $confirmed = @{ 't.chrome' = (Get-PckitCleanSize $chromeT).Token; 't.files' = $sz.Token }
+    $r = Invoke-PckitClean -Targets @($chromeT, $filesT, $infoT) -Run -PreviewMap $confirmed
     $st = @{}; foreach ($x in $r.Results) { $st[$x.Target.Id] = $x }
     Check 'Run: chromium ok' ($st['t.chrome'].Status -eq 'ok')
     Check 'Run: files ok' ($st['t.files'].Status -eq 'ok' -and $st['t.files'].Deleted -eq 2)
