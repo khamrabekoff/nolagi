@@ -47,33 +47,71 @@ function Invoke-PckitRepairNetwork {
 # ---------------------------------------------------------------- DNS
 
 $script:PckitDnsServers = @(
-    [pscustomobject]@{ Key = 'cloudflare'; Name = 'Cloudflare'; Primary = '1.1.1.1'; Secondary = '1.0.0.1'; Doh = $true; Note = 'самый быстрый в большинстве стран, не продаёт данные' },
-    [pscustomobject]@{ Key = 'google'; Name = 'Google'; Primary = '8.8.8.8'; Secondary = '8.8.4.4'; Doh = $true; Note = 'надёжный, работает везде' },
-    [pscustomobject]@{ Key = 'quad9'; Name = 'Quad9'; Primary = '9.9.9.9'; Secondary = '149.112.112.112'; Doh = $true; Note = 'блокирует сайты с вирусами' },
-    [pscustomobject]@{ Key = 'yandex'; Name = 'Яндекс'; Primary = '77.88.8.8'; Secondary = '77.88.8.1'; Doh = $false; Note = 'быстрый в СНГ' }
+    [pscustomobject]@{ Key = 'cloudflare'; Name = 'Cloudflare'; Primary = '1.1.1.1'; Secondary = '1.0.0.1'; Doh = $true; Note = 'публичный DNS' },
+    [pscustomobject]@{ Key = 'google'; Name = 'Google'; Primary = '8.8.8.8'; Secondary = '8.8.4.4'; Doh = $true; Note = 'публичный DNS' },
+    [pscustomobject]@{ Key = 'quad9'; Name = 'Quad9'; Primary = '9.9.9.9'; Secondary = '149.112.112.112'; Doh = $true; Note = 'фильтрация известных угроз' },
+    [pscustomobject]@{ Key = 'yandex'; Name = 'Яндекс'; Primary = '77.88.8.8'; Secondary = '77.88.8.1'; Doh = $false; Note = 'публичный DNS' }
 )
 $script:PckitDnsTestNames = @('steampowered.com', 'faceit.com', 'discord.com', 'youtube.com', 'google.com', 'microsoft.com')
 
-function Get-PckitDnsAdapters {
-    # подключённые адаптеры с выходом в интернет (есть шлюз по умолчанию)
-    $list = New-Object System.Collections.ArrayList
-    $cfgs = @()
-    try { $cfgs = @(Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) } catch { return @() }
-    foreach ($c in $cfgs) {
-        $guid = [string]$c.NetAdapter.InterfaceGuid
-        $static = ''
-        try { $static = [string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f $guid) -Name NameServer -ErrorAction Stop).NameServer } catch { }
-        $servers = @()
-        try { $servers = @((Get-DnsClientServerAddress -InterfaceIndex $c.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses) } catch { }
-        [void]$list.Add([pscustomobject]@{
-                Index   = [int]$c.InterfaceIndex
-                Alias   = [string]$c.InterfaceAlias
-                Dhcp    = (-not $static.Trim())
-                Static  = @($static -split '[,\s]+' | Where-Object { $_ })
-                Servers = $servers
-            })
+function ConvertTo-PckitDnsAddresses {
+    param($Addresses)
+    foreach ($text in @($Addresses)) {
+        if (-not $text) { continue }
+        if ([string]$text -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or ([ipaddress]$text).ToString() -ne [string]$text) {
+            throw 'Не удалось прочитать адреса IPv4.'
+        }
+        [string]$text
     }
-    return $list.ToArray()
+}
+
+function Read-PckitDnsAdapter {
+    param($Adapter)
+    $guid = ([guid]$Adapter.InterfaceGuid).ToString('D')
+    $index = [int]$Adapter.InterfaceIndex
+    $alias = [string]$Adapter.Name
+    $path = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + ([guid]$guid).ToString('B')
+    # Отсутствие доступа к ключу не означает DHCP. Подтверждаем ручной режим
+    # и порядок серверов из независимых источников до первой записи.
+    $reg = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+    if (-not $reg) { throw 'Недоступны параметры DNS адаптера.' }
+    $static = @(ConvertTo-PckitDnsAddresses (([string]$reg.NameServer).Trim() -split '[,;\s]+'))
+    $cim = @(Get-DnsClientServerAddress -InterfaceIndex $index -AddressFamily IPv4 -ErrorAction Stop)
+    if ($cim.Count -ne 1 -or [int]$cim[0].InterfaceIndex -ne $index) { throw 'Не удалось получить DNS IPv4.' }
+    $current = @(ConvertTo-PckitDnsAddresses $cim[0].ServerAddresses)
+    if ($static.Count -and ($static -join ',') -ne ($current -join ',')) { throw 'Ручные адреса DNS не совпали с действующими.' }
+    if (!$static.Count -and !$reg.PSObject.Properties['NameServer'] -and !$reg.PSObject.Properties['DhcpNameServer']) {
+        throw 'Не удалось определить способ настройки DNS.'
+    }
+    $state = if ($static.Count) { 'static:' + ($static -join ',') } else { 'dhcp' }
+    $snapshot = if ($static.Count) { $state } else { 'dhcp:' + ($current -join ',') }
+    $reason = if ($Adapter.Status -ne 'Up') { 'Адаптер не подключён.' }
+        elseif (!$current.Count) { 'Не удалось прочитать прежние адреса DNS.' }
+        elseif (!$alias -or $alias -match '["%^&|<>!\r\n]') { 'Нестандартное имя адаптера. Переименуйте его в Windows.' }
+        else { '' }
+    [pscustomobject]@{ Id=$guid; Index=$index; Alias=$alias; Dhcp=(!$static.Count); Static=$static; Servers=$current
+        State=$state; Snapshot=$snapshot; Instance=$cim[0]; Reason=$reason; Ready=(!$reason) }
+}
+
+function Get-PckitDnsAdapters {
+    # Список для возврата не зависит от наличия шлюза и доступа в интернет.
+    foreach ($a in @(Get-NetAdapter -ErrorAction Stop)) {
+        if (-not $a.InterfaceGuid) { continue }
+        try { Read-PckitDnsAdapter $a }
+        catch {
+            [pscustomobject]@{ Id=([guid]$a.InterfaceGuid).ToString('D'); Alias=[string]$a.Name; Ready=$false
+                Reason='Не удалось прочитать настройки DNS. Изменения недоступны.'; Servers=@() }
+        }
+    }
+}
+
+function Get-PckitDnsAdapter {
+    param([string]$AdapterId)
+    if (-not $AdapterId) { throw 'Сначала выберите сетевой адаптер.' }
+    $id = [guid]$AdapterId
+    $found = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.InterfaceGuid -and ([guid]$_.InterfaceGuid -eq $id) })
+    if ($found.Count -ne 1) { throw 'Адаптер не найден. Подключите его и повторите.' }
+    Read-PckitDnsAdapter $found[0]
 }
 
 function Measure-PckitDnsServer {
@@ -93,15 +131,16 @@ function Measure-PckitDnsServer {
 }
 
 function Get-PckitDnsBenchmark {
-    param([scriptblock]$OnStep)
-    $adapters = @(Get-PckitDnsAdapters)
-    $current = @($adapters | ForEach-Object { $_.Servers } | Where-Object { $_ -and $_ -notmatch ':' } | Select-Object -Unique)
+    param([string]$AdapterId, [scriptblock]$OnStep)
+    $adapter = Get-PckitDnsAdapter $AdapterId
+    if (-not $adapter.Ready) { throw $adapter.Reason }
+    $current = @($adapter.Servers)
     $rows = New-Object System.Collections.ArrayList
     if ($current.Count) {
         if ($OnStep) { & $OnStep 'Текущий DNS' }
-        $known = $script:PckitDnsServers | Where-Object { $current -contains $_.Primary } | Select-Object -First 1
+        $known = $script:PckitDnsServers | Where-Object { $current[0] -eq $_.Primary } | Select-Object -First 1
         [void]$rows.Add([pscustomobject]@{
-                Key = 'current'; Name = $(if ($known) { '{0} (сейчас)' -f $known.Name } else { 'Сейчас (провайдер или роутер)' })
+                Key = 'current'; Name = $(if ($known) { '{0} (сейчас)' -f $known.Name } else { 'Сейчас' })
                 Servers = ($current -join ', '); Ms = (Measure-PckitDnsServer -Server $current[0]); Current = $true; Doh = $false; Note = ''
             })
     }
@@ -113,52 +152,86 @@ function Get-PckitDnsBenchmark {
                 Ms = (Measure-PckitDnsServer -Server $s.Primary); Current = $false; Doh = $s.Doh; Note = $s.Note
             })
     }
-    return [pscustomobject]@{ Rows = $rows.ToArray(); Adapters = @($adapters | ForEach-Object { $_.Alias }); Dhcp = [bool](@($adapters | Where-Object { $_.Dhcp }).Count) }
+    return [pscustomobject]@{ Rows = $rows.ToArray(); Snapshot = $adapter.Snapshot }
+}
+
+function Get-PckitDnsCommandState {
+    param($Entry)
+    if ($Entry.dnsIp) {
+        $cur = Get-DnsClientDohServerAddress -ServerAddress $Entry.dnsIp -ErrorAction Stop
+        if ($null -eq $cur.AutoUpgrade -or $null -eq $cur.AllowFallbackToUdp) { throw 'Не удалось прочитать режим шифрования DNS.' }
+        return ('doh:{0},{1}' -f [int][bool]$cur.AutoUpgrade, [int][bool]$cur.AllowFallbackToUdp)
+    }
+    return (Get-PckitDnsAdapter $Entry.dnsId).State
+}
+
+function Restore-PckitDnsCommand {
+    param($Entry)
+    if ($Entry.dnsIp) {
+        if ($Entry.previous -notmatch '^doh:([01]),([01])$') { throw 'Не удалось прочитать прежний режим DNS.' }
+        Set-DnsClientDohServerAddress -ServerAddress $Entry.dnsIp -AutoUpgrade ($matches[1] -eq '1') -AllowFallbackToUdp ($matches[2] -eq '1') -ErrorAction Stop | Out-Null
+    } else {
+        $adapter = Get-PckitDnsAdapter $Entry.dnsId
+        if ($Entry.previous -eq 'dhcp') {
+            Set-DnsClientServerAddress -InputObject $adapter.Instance -ResetServerAddresses -ErrorAction Stop
+        } elseif ($Entry.previous -match '^static:(.+)$') {
+            $addresses = @(ConvertTo-PckitDnsAddresses ($matches[1] -split ','))
+            if (-not $addresses.Count) { throw 'Нет сохранённых адресов DNS.' }
+            Set-DnsClientServerAddress -InputObject $adapter.Instance -ServerAddresses $addresses -ErrorAction Stop
+        } else { throw 'Не удалось прочитать прежние настройки DNS.' }
+    }
+    if ((Get-PckitDnsCommandState $Entry) -ne $Entry.previous) { throw 'Windows не подтвердила возврат DNS. Запись сохранена.' }
 }
 
 function Set-PckitDns {
-    # меняет DNS на всех подключённых адаптерах; старые адреса — в журнал (netsh, чтобы откат работал через cmd)
-    param([string]$Key, [bool]$Doh, $Journal)
+    param([string]$AdapterId, [string]$Key, [bool]$Doh, $Journal, [string]$ExpectedState)
     $s = $script:PckitDnsServers | Where-Object { $_.Key -eq $Key } | Select-Object -First 1
-    if (-not $s) { throw ('неизвестный DNS: {0}' -f $Key) }
-    $done = New-Object System.Collections.ArrayList
-    foreach ($a in @(Get-PckitDnsAdapters)) {
-        if ($a.Alias -match '["%^&|<>]') { [void]$done.Add([pscustomobject]@{ Alias = $a.Alias; Ok = $false; Message = 'необычное имя адаптера — пропущен' }); continue }
-        try {
-            $undo = if ($a.Dhcp) {
-                'netsh interface ipv4 set dnsservers name="{0}" source=dhcp' -f $a.Alias
-            } else {
-                $u = 'netsh interface ipv4 set dnsservers name="{0}" static {1} primary validate=no' -f $a.Alias, $a.Static[0]
-                for ($i = 1; $i -lt $a.Static.Count; $i++) { $u += (' && netsh interface ipv4 add dnsservers name="{0}" {1} index={2} validate=no' -f $a.Alias, $a.Static[$i], ($i + 1)) }
-                $u
-            }
-            if ($Journal) { Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('DNS адаптера {0}' -f $a.Alias) }
-            Set-DnsClientServerAddress -InterfaceIndex $a.Index -ServerAddresses @($s.Primary, $s.Secondary) -ErrorAction Stop
-            [void]$done.Add([pscustomobject]@{ Alias = $a.Alias; Ok = $true; Message = '' })
-        } catch {
-            [void]$done.Add([pscustomobject]@{ Alias = $a.Alias; Ok = $false; Message = $_.Exception.Message })
+    if (!$s -or !$Journal) { throw 'Нет выбранного DNS или журнала для возврата. Ничего не изменено.' }
+    $a = Get-PckitDnsAdapter $AdapterId
+    if (!$a.Ready) { throw $a.Reason }
+    if ($a.Snapshot -ne $ExpectedState) { throw 'DNS изменился после замера. Повторите замер. Ничего не изменено.' }
+    $script:PckitCurrentAct = 'dns.' + $a.Id
+    # Поле undo для 2.2.1. Новая версия ищет адаптер по GUID, даже если его переименовали.
+    $undo = if ($a.Dhcp) {
+        'netsh interface ipv4 set dnsservers name="{0}" source=dhcp' -f $a.Alias
+    } else {
+        $u = 'netsh interface ipv4 set dnsservers name="{0}" static {1} primary validate=no' -f $a.Alias, $a.Static[0]
+        for ($i = 1; $i -lt $a.Static.Count; $i++) { $u += (' && netsh interface ipv4 add dnsservers name="{0}" {1} index={2} validate=no' -f $a.Alias, $a.Static[$i], ($i+1)) }
+        $u
+    }
+    $entries = [Collections.ArrayList]::new()
+    $next = 'static:' + $s.Primary + ',' + $s.Secondary
+    if ($a.State -ne $next) {
+        [void]$entries.Add([pscustomobject]@{ at=(Get-Date).ToString('s'); note=('DNS адаптера ' + $a.Alias)
+            dnsId=$a.Id; dnsIp=''; previous=$a.State; previousAddresses=@($a.Servers); expected=$next; verified=$false; undo=$undo })
+    }
+    # DoH — свойство адреса на всём ПК. Оба состояния читаем до изменения IPv4.
+    if ($Doh -and $s.Doh) {
+        foreach ($ip in @($s.Primary,$s.Secondary)) {
+            $state = Get-PckitDnsCommandState ([pscustomobject]@{ dnsIp=$ip })
+            if ($state -like 'doh:1,*') { continue }
+            $fallback = ($state -eq 'doh:0,1').ToString().ToLowerInvariant()
+            $back = 'powershell -NoProfile -Command "Set-DnsClientDohServerAddress -ServerAddress {0} -AutoUpgrade $false -AllowFallbackToUdp ${1}"' -f $ip, $fallback
+            [void]$entries.Add([pscustomobject]@{ at=(Get-Date).ToString('s'); note=('DNS-over-HTTPS для ' + $ip)
+                dnsId=$a.Id; dnsIp=$ip; previous=$state; expected='doh:1,1'; verified=$false; undo=$back })
         }
     }
-    # DNS-over-HTTPS: Windows 11 шифрует запросы к известным ей серверам (Cloudflare, Google, Quad9)
-    if ($Doh -and $s.Doh -and [Environment]::OSVersion.Version.Build -ge 22000) {
-        try {
-            foreach ($ip in @($s.Primary, $s.Secondary)) {
-                $cur = Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction Stop
-                if (-not $cur.AutoUpgrade) {
-                    if ($Journal) {
-                        Add-PckitCommandTracked -Journal $Journal -Note ('DNS-over-HTTPS для {0}' -f $ip) `
-                            -Undo ('powershell -NoProfile -Command "Set-DnsClientDohServerAddress -ServerAddress {0} -AutoUpgrade ${1} -AllowFallbackToUdp ${2}"' -f $ip, ([string]$cur.AutoUpgrade).ToLower(), ([string]$cur.AllowFallbackToUdp).ToLower())
-                    }
-                    Set-DnsClientDohServerAddress -ServerAddress $ip -AutoUpgrade $true -AllowFallbackToUdp $true -ErrorAction Stop | Out-Null
-                }
-            }
-            [void]$done.Add([pscustomobject]@{ Alias = 'DNS-over-HTTPS'; Ok = $true; Message = '' })
-        } catch {
-            [void]$done.Add([pscustomobject]@{ Alias = 'DNS-over-HTTPS'; Ok = $false; Message = $_.Exception.Message })
+    foreach ($entry in $entries) {
+        if ((Get-PckitDnsCommandState $entry) -ne $entry.previous) { throw 'DNS изменился. Обновите список и проверьте журнал.' }
+        Add-PckitJournalEntry -Journal $Journal -Kind commands -Entry $entry
+        if ($entry.dnsIp) {
+            Set-DnsClientDohServerAddress -ServerAddress $entry.dnsIp -AutoUpgrade $true -AllowFallbackToUdp $true -ErrorAction Stop | Out-Null
+        } else {
+            $latest = Get-PckitDnsAdapter $a.Id
+            if (!$latest.Ready -or $latest.Snapshot -ne $ExpectedState) { throw 'Адаптер изменился. Повторите замер.' }
+            Set-DnsClientServerAddress -InputObject $latest.Instance -ServerAddresses @($s.Primary,$s.Secondary) -ErrorAction Stop
         }
+        $entry.verified = (Get-PckitDnsCommandState $entry) -eq $entry.expected
+        [void](Save-PckitJournal -Journal $Journal)
+        if (!$entry.verified) { throw 'Windows не подтвердила изменение DNS. Проверьте журнал.' }
+        [pscustomobject]@{ Alias=$entry.note; Ok=$true; Message='Проверено' }
     }
-    Invoke-PckitNative { & ipconfig.exe /flushdns } | Out-Null
-    return $done.ToArray()
+    if (!$entries.Count) { [pscustomobject]@{ Alias=$a.Alias; Ok=$true; Message='Уже настроено' } }
 }
 
 # ---------------------------------------------------------------- встроенные приложения

@@ -2,6 +2,7 @@
 # pckit engine | journal: every change is recorded so it can be undone exactly
 # (ported from CleanPC 2.1: Set-RegTracked / undo.json)
 
+. (Join-Path $PSScriptRoot 'Identity.ps1')
 $script:PckitStateRoot = $null
 $script:PckitJournalKinds = @('registry', 'regkeys', 'files', 'commands', 'nvidia', 'cs2')
 

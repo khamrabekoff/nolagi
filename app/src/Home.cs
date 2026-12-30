@@ -91,12 +91,12 @@ namespace Pckit
                 sp.Children.Add(T(detail, 14, "Mut"));
                 var btn = Btn(action); btn.HorizontalAlignment = HorizontalAlignment.Left; btn.Margin = new Thickness(0,10,0,0);
                 btn.Click += async (sender, args) => {
-                    if (!Ask(action + "?", detail + "\n\nПродолжайте, только если вы включали эту настройку.", action)) return;
+                    if (!Ask(action + "?", detail + "\n\nВ старом журнале нет владельца. Подтвердите, что эту настройку меняли вы.", action)) return;
                     ShowOverlay(action);
                     string result;
                     try
                     {
-                        var r = await Bridge.Run("repair-legacy", new[] { id }, null);
+                        var r = await Bridge.Run("repair-legacy -ConfirmLegacy", new[] { id }, null);
                         legacyChanges = J.O(r, "legacy");
                         undoCount = (int)J.N(r, "undoCount");
                         result = J.B(r, "fixed") ? "Изменение прежней версии убрано" : "Не удалось подтвердить изменение. Проверьте журнал.";
@@ -118,6 +118,7 @@ namespace Pckit
         void ShowMyPc()
         {
             var body = new StackPanel { MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left };
+            if (pendingOperation != null) body.Children.Add(InterruptedCard(pendingOperation));
             if (news.Count > 0) body.Children.Add(NewsCards());
             if (cfg.NewsFrom != null) body.Children.Add(HomeUpdated());
             if (drifted.Count > 0) body.Children.Add(HomeGuard());

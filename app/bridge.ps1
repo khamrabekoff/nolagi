@@ -10,6 +10,7 @@ param(
     [string]$IdsFile = '',
     [string]$Root = '',
     [ValidatePattern('^([1-9][0-9]{0,9})?$')][string]$SteamAccount = '',
+    [switch]$ConfirmLegacy,
     [switch]$NoRestorePoint   # пользователь сам согласился применить без точки восстановления Windows
 )
 
@@ -28,6 +29,9 @@ function Get-IdList {
 
 try {
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root 'engine') -Filter *.ps1) { . $f.FullName }
+    try { Assert-PckitOwnerSession }
+    catch { Out-Msg @{ t = 'error'; code = 'identity'; msg = $_.Exception.Message }; exit 1 }
+    $script:PckitConfirmLegacy = [bool]$ConfirmLegacy
     $dataDir = Join-Path $Root 'data'
     $script:PckitSteamAccount = $SteamAccount
 

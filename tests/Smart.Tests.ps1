@@ -14,6 +14,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $tmp = Join-Path $env:TEMP ('pckit-smart-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $script:PckitStateRoot = $tmp
+$script:PckitConfirmLegacy = $true # в этих сценариях явно подтверждаем записи старого формата
 
 $script:Pass = 0
 $script:Fail = 0

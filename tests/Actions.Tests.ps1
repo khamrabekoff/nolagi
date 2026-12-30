@@ -14,6 +14,7 @@ $testId = [guid]::NewGuid().ToString('N')
 $stateDir = Join-Path $env:TEMP "pckit-test-state-$testId"
 if (-not (Test-Path -LiteralPath $stateDir)) { New-Item -ItemType Directory -Force -Path $stateDir | Out-Null }
 $script:PckitStateRoot = $stateDir
+$script:PckitConfirmLegacy = $true # в этих сценариях явно подтверждаем записи старого формата
 
 $script:Pass = 0
 $script:Fail = 0

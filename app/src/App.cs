@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.2.2";
+        public const string Version = "2.3.0";
 
         /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
         public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -56,6 +56,12 @@ namespace Pckit
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("appkey.txt"))
                 if (s != null) using (var r = new StreamReader(s)) Telemetry.Key = r.ReadToEnd().Trim();
             var args = Environment.GetCommandLineArgs().Skip(1).Select(a => a.ToLowerInvariant()).ToArray();
+            if (!SessionOwner.Allowed)
+            {
+                if (!args.Contains("/quiet") && !args.Contains("/tray") && !args.Contains("/finish-update"))
+                    MessageBox.Show(SessionOwner.Reason, "Проверьте учётную запись Windows", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (args.Contains("/finish-update")) { Updater.Finish(args); return; }
             if (args.Contains("/uninstall")) { Install.Uninstall(args.Contains("/quiet")); return; }
             if (Install.EnsureInstalled(args)) return;   // copied to Program Files and started from there
@@ -268,6 +274,7 @@ namespace Pckit
             Telemetry.Hw = hw;
             undoCount = (int)J.N(res, "undoCount");
             BuildItems(J.A(res, "actions"));
+            pendingOperation = J.O(res, "pending");
             legacyChanges = J.O(res, "legacy");
             myths = J.A(res, "myths");
             await Task.Delay(400);
@@ -1362,7 +1369,7 @@ namespace Pckit
             if (sel.Count == 0) return;
             sel = ReviewChanges(sel, true);
             if (sel == null) return;
-            await RunWithOverlay("Откатываю настройки", "undo", sel.Select(i => i.Id).ToList());
+            await ReturnSelected(sel.Select(i => i.Id).ToList());
         }
 
         /// Runs apply/undo; asks to close Steam first when some of the settings live in Steam's own files.
@@ -2262,65 +2269,10 @@ namespace Pckit
         // =================================================================== Откат
 
         bool historyWriteFailed;
-        void ShowUndo()
+        void AddOldHistory(StackPanel sp)
         {
-            var sp = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
-            var c1 = new StackPanel();
-            c1.Children.Add(new TextBlock { Text = "Отдельные настройки", FontSize = 17, FontWeight = FontWeights.SemiBold });
-            c1.Children.Add(new TextBlock { Text = "Во вкладке «Настройки» отметьте включённые пункты и нажмите «Откатить». Так можно вернуть только то, что мешает.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
-            var goSet = Btn("Открыть настройки"); goSet.HorizontalAlignment = HorizontalAlignment.Left;
-            goSet.Click += (s, e) =>
-            {
-                curSection = UndoFilter;
-                navSet.IsChecked = true;
-                search.Text = "";
-                ApplyFilter();
-            };
-            c1.Children.Add(goSet);
-            var card1 = Card(c1); card1.Margin = new Thickness(0, 0, 0, 12);
-            sp.Children.Add(card1);
-
-            var c2 = new StackPanel();
-            c2.Children.Add(new TextBlock { Text = "Вернуть всё как было", FontSize = 17, FontWeight = FontWeights.SemiBold });
-            c2.Children.Add(new TextBlock { Text = undoCount > 0 ? "Nolagi вернёт все свои изменения (" + undoCount + ") к состоянию до первого запуска. Файлы, удалённые чисткой, не вернуть." : "Nolagi пока ничего не менял — откатывать нечего.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
-            var all = Btn("Вернуть всё", "Danger"); all.HorizontalAlignment = HorizontalAlignment.Left; all.IsEnabled = undoCount > 0;
-            all.Click += async (s, e) =>
-            {
-                if (tracker != null && tracker.Recording) { Tell("Идёт замер FPS", "Остановите запись (Ctrl+F11) и повторите."); return; }
-                if (!Ask("Вернуть всё как было?", "Nolagi отменит все свои изменения (" + undoCount + ") и вернёт значения, которые были до первого запуска. Потом понадобится перезагрузка.", "Вернуть всё", "Отмена", true)) return;
-                await WithSteamClosed(items.Any(i => i.Undoable && J.B(i.Data, "needsSteamClosed")), async () =>
-                {
-                var ov = ShowOverlay("Возвращаю всё как было");
-                var lines = new List<Tuple<bool, string, string>>();
-                string head;
-                try
-                {
-                    var r = await Bridge.Run("undoall", null, m => Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        if (J.S(m, "t") == "progress") ov.Progress(0, 1, J.S(m, "text"));
-                        else if (J.S(m, "t") == "item" && !J.B(m, "ok")) lines.Add(Tuple.Create(false, J.S(m, "id"), J.S(m, "msg")));
-                    })));
-                    undoCount = (int)J.N(r, "undoCount");
-                    head = "Возвращено: " + J.N(r, "ok") + (J.N(r, "failed") > 0 ? ", не получилось: " + J.N(r, "failed") : "");
-                    var outcome = new[] { new KeyValuePair<string, bool>("ALL", J.N(r, "failed") == 0 && undoCount == 0) };
-                    cfg.RecordChanges("undoall", outcome);
-                    cfg.Watched.Clear(); drifted.Clear();
-                    historyWriteFailed = !cfg.Save();
-                    Telemetry.Send("rollback", outcome);
-                    // что именно не вернулось — раньше в панель приходило только «откат: ошибка»
-                    if (lines.Count > 0) Telemetry.Error("undoall", string.Join("; ", lines.Select(x => x.Item2 + ": " + x.Item3)));
-                }
-                catch (Exception ex) { head = "Ошибка: " + ex.Message; Telemetry.Error("undoall", ex.Message); }
-                // state changed everywhere - re-read it
-                try { var st = await Bridge.Run("state", null, null); BuildItems(J.A(st, "actions")); } catch { }
-                ov.Done(head, lines, "Перезагрузите компьютер, чтобы всё вернулось полностью.");
-                ShowUndo();
-                }, null);
-            };
-            c2.Children.Add(all);
-            sp.Children.Add(Card(c2));
             var changes = new StackPanel();
-            changes.Children.Add(T("История настроек", 17, "Txt", FontWeights.SemiBold));
+            changes.Children.Add(T("Последние результаты", 17, "Txt", FontWeights.SemiBold));
             changes.Children.Add(T("Последние 30 операций на этом ПК. История показывает результат на момент проверки, доступность отката определяет журнал.", 13, "Mut"));
             if (historyWriteFailed) changes.Children.Add(T("Последнюю операцию пока не удалось сохранить в истории.", 13, "Warn"));
             if (cfg.Changes.Count == 0) changes.Children.Add(T("Новые применения и откаты появятся здесь.", 13, "Mut"));
@@ -2341,7 +2293,7 @@ namespace Pckit
             var card = Card(changes);
             card.Margin = new Thickness(0, 12, 0, 0);
             sp.Children.Add(card);
-            SetPage(PageFrame("Откат", "Верните отдельные настройки или все значения, сохранённые в журнале.", Scroll(sp)));
+
         }
     }
 }

@@ -37,7 +37,7 @@ function Get-PckitDiagTweaks {
     $orphan = 0
     foreach ($k in $script:PckitJournalKinds) {
         foreach ($e in @($journal.$k)) {
-            if (-not $e) { continue }
+            if (!(Test-PckitVisibleEntry $e)) { continue }
             $a = [string]$e.act
             if (-not $a) { $orphan++; continue }
             if (-not $byAct.ContainsKey($a)) { $byAct[$a] = 0 }
@@ -73,7 +73,7 @@ function Get-PckitDiagTweaks {
         journal        = $journalRows
         journalTotal   = (Get-PckitJournalCount -Journal $journal)
         journalOrphan  = $orphan
-        journalCreated = [string]$journal.created
+        journalCreated = Get-PckitFirstVisibleDate $journal
     }
 }
 
