@@ -14,5 +14,6 @@ if ($begin -lt 0 -or $begin -ge $scan) { $errorsFound += 'обновление �
 if ($app.IndexOf('Updater.ConfirmStartup()') -lt $app.IndexOf('BuildShell();') -or $app -notmatch 'res.ContainsKey\("undoCount"\)') { $errorsFound += 'нет подтверждения окна, чтения журнала и завершения scan' }
 if ($core -notmatch 'if \(App.Dev\) return Task.FromResult<Dictionary' -or $core -notmatch 'if \(App.Dev\) throw') { $errorsFound += 'тестовая программа может выйти на сервер' }
 if ($prefs -notmatch 'if \(!on\) DiscardStaged\(' -or $app -notmatch 'DiscardStaged\(') { $errorsFound += 'не сбрасывается очередь при отказе или отзыве' }
+if ($core -notmatch 'string.IsNullOrEmpty\(Key\) && !new Uri\(Base\).IsLoopback') { $errorsFound += 'CI без ключа выходит на боевой сервер' }
 if ($errorsFound.Count) { throw ($errorsFound -join ', ') }
 Write-Host 'PASS  Независимый запуск, проверка и отмена обновлений'

@@ -2,6 +2,7 @@ name: tests
 
 on:
   push:
+    branches-ignore: ['reliability/**'] # для цепочки достаточно одной проверки каждого PR
   pull_request:
 
 permissions:

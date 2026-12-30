@@ -595,6 +595,9 @@ namespace Pckit
         public static Task<Dictionary<string, object>> CheckUpdate()
         {
             if (App.Dev) return Task.FromResult<Dictionary<string, object>>(null);
+            // Offline CI builds have no service key. The disposable update test uses its own loopback server.
+            if (string.IsNullOrEmpty(Key) && !new Uri(Base).IsLoopback)
+                return Task.FromResult<Dictionary<string, object>>(null);
             return Task.Run(() =>
             {
                 try

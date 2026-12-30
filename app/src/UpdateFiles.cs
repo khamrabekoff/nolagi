@@ -265,6 +265,7 @@ namespace Pckit
                         {
                             if (!child.WaitForExit(1000)) continue;
                             if (File.Exists(marker)) Restore(version);
+                            else restart = false;
                             return;
                         }
                     }

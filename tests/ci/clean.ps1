@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 # Только одноразовая Windows GitHub Actions. Работаем в своей папке и не вызываем pnputil.
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Только для GitHub Actions' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) { throw 'Только для GitHub Actions' }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'engine\Common.ps1')
 . (Join-Path $repo 'engine\Clean.ps1')
@@ -72,6 +72,49 @@ $extra = Join-Path $standard 'extra'
 $r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken $preview.Token
 Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and [IO.File]::Exists($extra)) 'Список изменился после просмотра'
 Assert-CleanTest ([IO.File]::Exists($protected) -and [IO.File]::Exists((Join-Path $inside 'x')) -and [IO.Directory]::Exists($link)) 'Ссылка, её цель и вложенные файлы должны остаться'
+
+# Проверяем весь путь от clean-list через ids.json до clean. Изолированный каталог
+# видит только подготовленные копии, а не папки программ или реальный DriverStore.
+$testRoot = Join-Path $box 'fixture'
+$modules = Join-Path $testRoot 'engine'
+[void][IO.Directory]::CreateDirectory($modules)
+foreach ($file in 'Common','Work','Clean') { Copy-Item -LiteralPath (Join-Path $repo "engine\$file.ps1") -Destination $modules }
+$env:NOLAGI_TEST_TEMP = $custom
+$env:NOLAGI_TEST_CACHE = Join-Path $testRoot 'cache'
+[void][IO.Directory]::CreateDirectory($env:NOLAGI_TEST_CACHE)
+$sample = Join-Path $env:NOLAGI_TEST_CACHE 'cache.bin'
+[IO.File]::WriteAllBytes($sample, [byte[]]::new(1MB))
+$fixture = @'
+function Read-PckitJournal { @{} }
+function Get-PckitCleanTargets {
+    [pscustomobject]@{ Id='temp.user'; Kind='info'; Paths=@($env:NOLAGI_TEST_TEMP); Title='Temp' }
+    [pscustomobject]@{ Id='chrome.cache'; Kind='dir'; Paths=@($env:NOLAGI_TEST_CACHE); Title='Кэш'; Group='Браузеры'; Risk='low' }
+}
+'@
+Add-Content -LiteralPath (Join-Path $modules 'Clean.ps1') -Value $fixture -Encoding UTF8
+$bridge = Join-Path $repo 'app\bridge.ps1'
+function Invoke-CleanBridge([string]$Command, [string]$File) {
+    $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$bridge,'-Root',$testRoot,'-Cmd',$Command)
+    if ($File) { $arguments += '-IdsFile',$File }
+    $shell = Join-Path $PSHOME 'powershell.exe'
+    $saved = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $lines = @(Invoke-PckitNative -WithErrors { & $shell @arguments })
+    } finally { [Console]::OutputEncoding = $saved }
+    if ($LASTEXITCODE) { throw ($lines -join ' ') }
+    return @($lines | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object t -eq 'result')[0]
+}
+$view = Invoke-CleanBridge 'clean-list'
+$info = $view.items | Where-Object id -eq 'temp.user'
+$cache = $view.items | Where-Object id -eq 'chrome.cache'
+Assert-CleanTest ($info.readOnly -and !$info.token -and $info.where -eq $custom) 'Неверные поля Temp в окне'
+Assert-CleanTest ($cache.suggested -and $cache.token -and $cache.sizeMb -eq 1) 'Отсутствуют поля кэша'
+$ids = Join-Path $testRoot 'ids.json'
+[IO.File]::WriteAllText($ids, (ConvertTo-Json -InputObject @("chrome.cache:$($cache.token)") -Compress))
+$result = Invoke-CleanBridge 'clean' $ids
+Assert-CleanTest ($result.freedMb -eq 1 -and ![IO.File]::Exists($sample) -and [IO.File]::Exists($protected)) 'Очистка из окна пропустила кэш или затронула нестандартную папку'
+Write-Host 'PASS: подтверждение списка через bridge'
 
 # Для драйверов подтверждаются конкретные пакеты и версии. Настоящая утилита не запускается.
 $script:driver = [pscustomobject]@{ Published = 'oem76.inf'; Inf = 'video.inf'; Title = 'Example (Display)'; Version = '1.2'; Newest = '1.3'; Folder = 'C:\Example'; SizeMb = 42 }
