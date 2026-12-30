@@ -144,6 +144,8 @@ try {
     $application=[Windows.Application]::new()
     $application.Resources=[Pckit.App]::Theme($true)
     $window=[Pckit.MainWindow]::new($true)
+    # как в программе: продолжения async-экранов идут в очередь окна, а не в чужой поток
+    [Threading.SynchronizationContext]::SetSynchronizationContext([Windows.Threading.DispatcherSynchronizationContext]::new($window.Dispatcher))
     $flags=[Reflection.BindingFlags]'Instance,NonPublic'
     function Invoke-PreviewMethod($name,[object[]]$values=@()){ $window.GetType().GetMethod($name,$flags).Invoke($window,$values) }
     $rows=[Pckit.J]::A([Pckit.J]::Parse('{"actions":[{"id":"A","title":"A","risk":"low","status":"partial","recommended":true,"group":"Test"},{"id":"B","title":"B","status":"notfit","undoable":true,"group":"Test"}]}'),'actions')
@@ -206,6 +208,7 @@ try {
     Write-Output 'Advisor + series UI OK'
     # Exercise the compiled client -> PowerShell -> JSON path with a disposable undo journal.
     # именно то, что зашито в exe, а не весь репозиторий
+    [Threading.SynchronizationContext]::SetSynchronizationContext($null)
     [Pckit.Payload]::Root = "$build\app\obj\payload"
     $priorData = $env:ProgramData
     try {
