@@ -398,6 +398,7 @@ namespace Pckit
         public static Settings Load()
         {
             var s = new Settings();
+            bool read = false;
             try
             {
                 if (File.Exists(FilePath))
@@ -438,12 +439,13 @@ namespace Pckit
                             s.Profiles[profile.Key] = ParseRules(profile.Value as Dictionary<string, object>);
                     var seen = J.Get(d, "seenNews") as object[];
                     if (seen != null) foreach (var x in seen) { try { s.SeenNews.Add(Convert.ToInt32(x)); } catch { } }
+                    read = d != null;
                 }
             }
             catch { }
             if (string.IsNullOrEmpty(s.Id)) s.Id = Guid.NewGuid().ToString();
             // число должно быть одним и тем же у окна и у помощника обновления, поэтому сохраняем сразу
-            if (s.Roll.Length == 0) { s.Roll = Guid.NewGuid().ToString("N"); if (File.Exists(FilePath)) s.Save(); }
+            if (s.Roll.Length == 0) { s.Roll = Guid.NewGuid().ToString("N"); if (read) s.Save(); }   // испорченный файл не перезаписываем: он не должен превратиться в согласие на обновления
             return s;
         }
 
