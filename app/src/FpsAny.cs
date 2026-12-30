@@ -405,10 +405,10 @@ namespace Pckit
             hkNote.Margin = new Thickness(0, 6, 0, 0);
             c.Children.Add(hkNote);
             c.Children.Add(T("Сцена или маршрут (необязательно). Для сравнения используйте одинаковое название.", 12.5, "Mut"));
-            var scene = new TextBox { Name = "Scene", Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
+            var scene = new TextBox { Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
                 Width = 300, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0) };
             scene.TextChanged += (sender, args) => sceneLabel = scene.Text;
-            c.Children.Add(scene);
+            c.Children.Add(Named(scene, "Название сцены или маршрута"));
             anyRecBtn = Btn(recOn ? "Остановить запись" : "Начать запись   (Ctrl+F11)", recOn ? "Danger" : "Primary");
             anyRecBtn.HorizontalAlignment = HorizontalAlignment.Left;
             anyRecBtn.Margin = new Thickness(0, 10, 0, 0);
