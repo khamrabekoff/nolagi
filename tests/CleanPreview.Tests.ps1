@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $bridge = [IO.File]::ReadAllText((Join-Path $root 'app\bridge.ps1'))
-$app = [IO.File]::ReadAllText((Join-Path $root 'app\src\App.cs'))
+$app = [IO.File]::ReadAllText((Join-Path $root 'app\src\Computer.cs'))
 $fail = @()
 function Check([bool]$ok, [string]$why) { if (-not $ok) { Write-Host "FAIL $why"; $script:fail += $why } }
 Check ($bridge -match 'where\s*=\s*\[string\]\$s\.Where' -and $bridge -match 'token\s*=\s*\[string\]\$s\.Token') 'Мост передаёт пути и список'

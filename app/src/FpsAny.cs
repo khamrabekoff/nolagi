@@ -380,7 +380,7 @@ namespace Pckit
             }
 
             // оверлей
-            var ov = new CheckBox { Style = St("Chk"), IsChecked = cfg.OverlayOn };
+            var ov = Named(new CheckBox { Style = St("Chk"), IsChecked = cfg.OverlayOn }, "Показывать FPS поверх игры");
             ov.Content = new TextBlock { Text = "Показывать FPS поверх игры   (Ctrl+F12)", Margin = new Thickness(8, 0, 0, 0) };
             ov.Click += (s, e) => SetOverlay(ov.IsChecked == true);
             c.Children.Add(ov);
@@ -405,7 +405,7 @@ namespace Pckit
             hkNote.Margin = new Thickness(0, 6, 0, 0);
             c.Children.Add(hkNote);
             c.Children.Add(T("Сцена или маршрут (необязательно). Для сравнения используйте одинаковое название.", 12.5, "Mut"));
-            var scene = new TextBox { Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
+            var scene = new TextBox { Name = "Scene", Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
                 Width = 300, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0) };
             scene.TextChanged += (sender, args) => sceneLabel = scene.Text;
             c.Children.Add(scene);

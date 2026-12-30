@@ -8,6 +8,7 @@ import tempfile
 
 source = Path(sys.argv[1]).resolve()
 dest = Path(sys.argv[2]).resolve()
+THEMES = ("light", "dark", "contrast")
 dimensions = sys.argv[3:6] or ["900", "600", "1"]
 here = Path(__file__).resolve().parent
 work = source/"app/obj-dev"
@@ -28,7 +29,7 @@ def fixture(catalog):
     step = lambda st: dict(title="Режим питания", status=st, before="сбалансированный", after="максимальный", current="максимальный" if st == "ok" else "экономия")
     ops = [dict(id="a1", at="2026-12-31T10:40:00", legacy=False, actions=[dict(id="gamemode.on", title="Игровой режим Windows", steps=[step("ok")]), dict(id="search.web.off", title="Поиск без интернета", steps=[step("ok")])]),
            dict(id="a2", at="2026-12-26T20:05:00", legacy=False, actions=[dict(id="power.plan", title="Электропитание для производительности", steps=[step("conflict")])])]
-    return dict(actions=rows, myths=[a for a in catalog if a.get("myth")],
+    return dict(match=match(), actions=rows, myths=[a for a in catalog if a.get("myth")],
         hw=dict(cpu="AMD Ryzen 5 5600 6-Core Processor", gpu="NVIDIA GeForce RTX 3060", driver="591.01", ramGb=16, ramType="DDR4", ramMhz=2666, ssd=True, hz=60, wired=True, os="Windows 11 Pro", build="26200", cs2=True, dota=True),
         health=dict(items=[f("bad","Монитор работает на 60 Гц, хотя умеет 165","Картинка обновляется реже, чем может.","Включите 165 Гц в настройках экрана.","ms-settings:display-advanced"),
             f("warn","На диске C: осталось 9 ГБ","Свободно 9 ГБ из 476.","Удалите временные файлы.","pckit:clean"), f("unknown","Состояние диска","Windows не сообщила данные. Это не значит, что диск неисправен."),
@@ -43,6 +44,15 @@ def fixture(catalog):
           "apps-list": dict(items=[dict(id="a", name="Solitaire", level="safe"), dict(id="b", name="Clipchamp", level="ask")]),
           "dns-adapters": dict(items=[dict(id="d", name="Ethernet", servers="192.168.1.1", ready=True, dhcp=True)]),
           "bios-info": dict(bios=dict(maker="MSI", model="B550-A PRO", bios="7C56", xmp="Нажмите F4 или найдите A-XMP на главном экране", rebar="Settings → Advanced → PCIe", uefi=True, key="Del"))})
+
+def match():
+    """Invented match: 7 freezes in 40 minutes."""
+    import math
+    fps = [268 + round(18*math.sin(i/9) + 9*math.sin(i/2.3)) for i in range(120)]
+    return dict(game="Counter-Strike 2", at="2026-12-31T00:20:00", sec=2412, avg=268, low1=171, longest=210, freezes=7, unexplained=1, netState="ok",
+        netText="Интернет был в порядке: обычный ответ 24 мс, потеряно 0%. Это проверка вашей связи, а не сервера игры.", bin=20.1, fps=fps, marks=[290, 680, 705, 1230, 1590, 1905, 2190],
+        causes=[dict(key="cpu", text="Процессор занимала программа: Chrome", advice="Закройте программу перед игрой или поручите это игровому режиму.", fix="gamemode", count=4, constant=False),
+                dict(key="hot", text="Видеокарта снижала частоту из-за нагрева", advice="Почистите от пыли видеокарту и корпус, проверьте, крутятся ли вентиляторы.", fix="monitor", count=2, constant=False)])
 
 def patch(file, old, new, end=None):
     path = folder/"app"/file
@@ -71,10 +81,12 @@ with tempfile.TemporaryDirectory(dir=work) as d:
     patch("src/GameMode.cs","var _ = FillGmApps(list);","")
     patch("src/MonitorPage.cs","mon = new LiveMonitor();","", "\n        }")
     patch("src/Prefs.cs","return Autostart.On;", "return false;")
+    for file in ("src/App.cs","src/Optimize.cs"): patch(file,"SystemParameters.HighContrast","(Environment.GetCommandLineArgs()[2] == \"contrast\")")
+    patch("src/MatchEngine.cs","Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, \"matches.json\")","Path.GetFullPath(\"matches-\" + System.Diagnostics.Process.GetCurrentProcess().Id + \".json\")")
     shutil.copy2(here/"Capture.cs",folder/"app/src/Capture.cs")
     (folder/"fixture.json").write_text(json.dumps(fixture(json.loads((folder/"data/actions.json").read_text(encoding="utf-8-sig")))), encoding="utf-8")
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File","app/build.ps1","-Dev"],cwd=folder,check=True)
-    runs = [subprocess.Popen([folder/"app/obj-dev/nolagi-dev.exe",dest/theme,theme,*dimensions],cwd=folder) for theme in ("light","dark")]
+    runs = [subprocess.Popen([folder/"app/obj-dev/nolagi-dev.exe",dest/theme,theme,*dimensions],cwd=folder) for theme in THEMES]
     try:
         for run in runs: assert run.wait(timeout=90) == 0, "capture failed, see error.txt"
     finally:

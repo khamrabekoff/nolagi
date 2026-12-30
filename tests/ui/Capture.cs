@@ -84,7 +84,22 @@ namespace Pckit
             }
         }
 
-        async Task Open(RadioButton nav, string name) { if (nav.IsChecked == true) nav.IsChecked = false; nav.IsChecked = true; await Snap(name); }
+        /// Правила экрана, которые видно только в готовом дереве: одна главная кнопка и имя у каждого элемента.
+        void Rules(string name)
+        {
+            var bad = new List<string>();
+            int primary = Find<Button>(shell).Count(b => b.IsVisible && b.Style == St("Primary"));
+            if (primary > 1) bad.Add("главных кнопок " + primary);
+            foreach (var c in Find<Control>(shell).Where(x => x.IsVisible && (x is Button || x is CheckBox || x is RadioButton || x is TextBox)))
+            {
+                var cc = c as ContentControl;
+                if (System.Windows.Automation.AutomationProperties.GetName(c).Length == 0 && !(cc != null && cc.Content is string)) bad.Add("нет имени: " + c.GetType().Name + " " + (cc == null ? "" : Convert.ToString(cc.Content)));
+            }
+            foreach (var t in Find<TextBlock>(shell).Where(x => x.IsVisible && x.FontSize < 13 && x.Text.Length > 1)) bad.Add("мелкий текст " + t.FontSize + ": " + t.Text);
+            if (bad.Count > 0) IO.File.AppendAllText(IO.Path.Combine(dest, "rules.txt"), name + ": " + string.Join("; ", bad) + "\n");
+        }
+
+        async Task Open(RadioButton nav, string name) { if (nav.IsChecked == true) nav.IsChecked = false; nav.IsChecked = true; await Snap(name); Rules(name); }
 
         async Task Screens()
         {
@@ -119,7 +134,11 @@ namespace Pckit
             optQuery = "xyz"; ShowSettings(); await Snap("23-optimize-notfound"); optQuery = ""; optAll = false;
             await SnapDialog("24-review", () => ReviewChanges(rec.Take(3).ToList(), false));
             foreach (var i in items) i.Selected = false;
-            await Open(navMatch,"30-match"); await Open(navFps,"31-fps"); await Open(navGame,"32-game"); await Open(navMon,"33-monitor");
+            await Open(navMatch,"30-match");
+            cfg.MatchOn = true; MatchStore.Add(MatchStore.FilePath, MatchReport.FromJson(J.O(fixture,"match")));
+            ShowMatch(); matchStatus.Text = "Ждёт запуска игры."; await Snap("34-match-report");
+            homeHealth = bad.Where(f => J.S(f,"severity") == "ok").ToList(); navPc.IsChecked = true; await Snap("18-home-freezes"); homeHealth = bad;
+            cfg.MatchOn = false; IO.File.Delete(MatchStore.FilePath); await Open(navFps,"31-fps"); await Open(navGame,"32-game"); await Open(navMon,"33-monitor");
             await Open(navCheck,"40-check"); await Open(navClean,"41-clean"); await Open(navStart,"42-startup"); await Open(navApps,"43-apps"); await Open(navRepair,"44-repair");
             var sv = Find<ScrollViewer>(page).FirstOrDefault(x => x.ScrollableHeight > 0); if (sv != null) { sv.ScrollToEnd(); await Snap("45-repair-end"); }
             await Open(navUndo,"50-history");

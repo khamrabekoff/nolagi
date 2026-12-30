@@ -142,7 +142,10 @@ namespace Pckit
         public MainWindow(bool hidden)
         {
             Title = "Nolagi";
-            Width = 1240; Height = Math.Max(600, Math.Min(800, SystemParameters.WorkArea.Height)); MinWidth = 900; MinHeight = 600;
+            // при масштабе 200% на обычном мониторе рабочая область меньше 900×600: окно не должно вылезать за экран
+            var area = SystemParameters.WorkArea;
+            MinWidth = Math.Min(900, area.Width); MinHeight = Math.Min(600, area.Height);
+            Width = Math.Min(1240, area.Width); Height = Math.Min(800, area.Height);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             FontSize = 14;
@@ -620,12 +623,14 @@ namespace Pckit
             var box = new TextBox { Style = St("Search"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 160, MaxLength = 4000, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var hint = new TextBlock { Text = "Что понравилось, что сломалось, чего не хватает", Foreground = Res("Mut"), IsHitTestVisible = false, Margin = new Thickness(12, 8, 0, 0), VerticalAlignment = VerticalAlignment.Top };
             box.TextChanged += (s, e) => hint.Visibility = box.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+            Named(box, "Сообщение автору");
             var area = new Grid();
             area.Children.Add(box); area.Children.Add(hint);
             var c = new StackPanel();
             c.Children.Add(area);
             var status = new TextBlock { Foreground = Res("Mut"), Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
             var attach = new CheckBox { Style = St("Chk"), Margin = new Thickness(0, 12, 0, 0) };
+            Named(attach, "Приложить отчёт о компьютере");
             attach.Content = new TextBlock { Text = "Приложить отчёт о компьютере: пригодится, если есть фризы, вылеты или что-то не вернулось. Около минуты.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 0, 0), FontSize = 13, MaxWidth = 540 };
             attach.ToolTip = DiagWhat;
             var send = Btn("Отправить", "Primary"); send.HorizontalAlignment = HorizontalAlignment.Left; send.Margin = new Thickness(0, 12, 0, 0);
@@ -868,6 +873,8 @@ namespace Pckit
                 next.Add(new KeyValuePair<string, Action>("Проверить в игре", CheckInGame));
                 if (operation.Length > 0) next.Add(new KeyValuePair<string, Action>("Вернуть", () => { var _ = ReturnOperation(operation); }));
             }
+            var changed = new HashSet<string>(outcomes.Where(o => o.Value).Select(o => o.Key));
+            if (homeHealth != null && homeHealth.Any(f => changed.Contains(J.S(f, "fix")))) homeHealth = null;   // исправленное не должно висеть находкой
             homeCheckStarted = false;   // «последнее изменение» на главной перечитается
             ov.Done(head, lines, note, next);
             StartHomeCheck();

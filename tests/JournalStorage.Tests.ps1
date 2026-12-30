@@ -13,7 +13,7 @@ try {
     [IO.File]::WriteAllText("$tmp\pckit", 'busy')
     $errorText = ''
     try { [void](Get-PckitStateRoot) } catch { $errorText = $_.Exception.Message }
-    if ($errorText -notmatch 'журнал' -or (Test-Path -LiteralPath "$tmp\package\state")) { throw 'Создан запасной журнал или не объяснена причина отказа' }
+    if ($errorText -notmatch 'истори|журнал' -or (Test-Path -LiteralPath "$tmp\package\state")) { throw 'Создан запасной журнал или не объяснена причина отказа' }
     $payload = [IO.File]::ReadAllText("$repo\app\src\Core.cs")
     if ($payload -notmatch '(?s)LegacyState\.MigrateInstalled\(baseDir\).*?Directory\.Delete\(Root, true\)') { throw 'Перед заменой пакета отсутствует перенос старых журналов' }
     if ([IO.File]::ReadAllText("$repo\app\src\Install.cs") -notmatch '(?s)LegacyState\.MigrateInstalled\(scripts\).*?Directory\.Delete\(scripts, true\)') { throw 'Удаление программы может затронуть историю' }

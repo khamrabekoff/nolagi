@@ -136,6 +136,7 @@ namespace Pckit
 
         void MatchReady(MatchReport r)
         {
+            MarkUseful();
             Balloon("Разбор готов: " + r.Game, (r.Freezes == 0 ? "Фризов не было. " : FreezeWord(r.Freezes) + ". ") + "Средний FPS " + Math.Round(r.Avg) + ".", () => navMatch.IsChecked = true);
             if (navMatch != null && navMatch.IsChecked == true) ShowMatch();
             else if (navPc != null && navPc.IsChecked == true && !Busy) ShowMyPc();

@@ -85,6 +85,16 @@ try {
     $dBad = @($actions | Where-Object { $_.danger } | Where-Object { -not $_.expert -or $_.myth -or (Get-PckitSmartAdvice -Action $_ -Hw $hwT).Recommended } | ForEach-Object { $_.id })
     Assert-That 'danger: expert, не миф, не рекомендуется' (@($actions | Where-Object { $_.danger }).Count -gt 0 -and $dBad.Count -eq 0) ($dBad -join ', ')
 
+    # 3.0: карточка обязана объяснить пользу одной строкой, а рискованное больше нельзя включить
+    $cards = @($actions | Where-Object { -not $_.myth -and -not $_.retired })
+    $dull = @($cards | Where-Object { -not $_.benefit -or ([string]$_.benefit).Length -gt 110 -or $_.impact -notin 'FPS', 'задержка', 'удобство', 'приватность' -or ($_.restart -and $_.restart -notin 'game', 'signout', 'restart', 'app') })
+    Assert-That 'у каждой настройки есть польза, вид влияния и перезагрузка' ($cards.Count -gt 80 -and $dull.Count -eq 0) (($dull | ForEach-Object { $_.id }) -join ', ')
+    $percent = @($cards | Where-Object { ([string]$_.effect + $_.what + $_.benefit) -match '\d\s*%[^.]{0,20}(fps|FPS|кадр)|(fps|FPS)[^.]{0,20}\d\s*%' })
+    Assert-That 'нет обещаний процентов FPS' ($percent.Count -eq 0) (($percent | ForEach-Object { $_.id }) -join ', ')
+    $old = @($actions | Where-Object { $_.retired })
+    $tried = @($old | ForEach-Object { Invoke-PckitAction -Action $_ -Journal (New-PckitJournal) } | ForEach-Object { $_.Results } | Where-Object { $_.Status -ne 'skip' })
+    Assert-That 'снятые настройки нельзя применить, но они остались в каталоге' ($old.Count -eq 11 -and $tried.Count -eq 0 -and @($old | Where-Object { -not $_.danger }).Count -eq 0)
+
     # devreg: поиск устройств не падает и не даёт пустых путей; неизвестная цель — пусто и skip
     $devBad = @()
     foreach ($tg in 'display', 'net', 'tcpif', 'pcidisplay') {

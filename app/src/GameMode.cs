@@ -220,7 +220,7 @@ namespace Pckit
 
             // ---- главный переключатель
             var main = new StackPanel();
-            var on = new CheckBox { Style = St("Chk"), IsChecked = cfg.GameModeOn };
+            var on = Named(new CheckBox { Style = St("Chk"), IsChecked = cfg.GameModeOn }, "Включить игровой режим");
             on.Content = new TextBlock { Text = "Включить игровой режим", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0) };
             on.Click += (s, e) => SetGameMode(on.IsChecked == true);
             main.Children.Add(on);
@@ -242,6 +242,7 @@ namespace Pckit
             bool suits = MemPurge.Suits;
             double gb = MemPurge.TotalGb;
             var mem = new CheckBox { Style = St("Chk"), Margin = new Thickness(0, 14, 0, 0), IsEnabled = suits, IsChecked = suits && cfg.MemCleanOn };
+            Named(mem, "Очищать «ждущую» память во время игры");
             mem.Content = new TextBlock { Text = "Очищать «ждущую» память во время игры", Margin = new Thickness(8, 0, 0, 0) };
             mem.Click += (s, e) => { cfg.MemCleanOn = mem.IsChecked == true; cfg.Save(); };
             main.Children.Add(mem);

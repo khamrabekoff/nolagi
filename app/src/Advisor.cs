@@ -93,7 +93,7 @@ namespace Pckit
                 choices.Children.Add(button);
             }
             refresh();
-            SetPage(PageFrame("Помощник", "Локальный анализ по правилам. Вопросы остаются на этом ПК. Изменения всегда выбираете вы.", Scroll(outer)));
+            SetPage(PageFrame("Помощник", "Вопросы остаются на вашем компьютере. Что менять, решаете вы.", Scroll(outer)));
         }
 
         void AnswerQuestion(StackPanel answer, string question)
