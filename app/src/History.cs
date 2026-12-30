@@ -31,6 +31,10 @@ namespace Pckit
                 case "ok": return "Возвращено";
                 case "fail": return "Не удалось";
                 case "pending": return "Прервано";
+                case "restored": return "Уже как было";
+                case "replaced": return "Позже изменено другой настройкой Nolagi";
+                case "unknown": return "Сравнить не с чем";
+                case "unreadable": return "Не удалось прочитать";
                 default: return "Пропущено";
             }
         }
@@ -137,8 +141,27 @@ namespace Pckit
             }
             content.Children.Add(new Expander { Header="Подробнее",Content=details,Foreground=Res("Txt"),Margin=new Thickness(0,6,0,0) });
             var back = HistoryButton("Вернуть операцию", () => ChangeHistory("undo-operation",op,null));
-            back.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(back);
+            var tools = new WrapPanel(); tools.Children.Add(back);
+            var steps = actions.SelectMany(a => J.A(a,"steps")).ToList();
+            if (steps.Any(st => J.S(st,"status") == "conflict"))
+                tools.Children.Add(HistoryButton("Всё равно вернуть прежнее", () => ChangeHistory("undo-operation -Force",op,null),"Link"));
+            // вернуть нечего (службу удалили, значение поменяли сами): запись не должна висеть в журнале вечно
+            if (steps.Count > 0 && steps.All(st => J.S(st,"status") != "ok" && J.S(st,"status") != "pending" && J.S(st,"status") != "replaced" && J.S(st,"status") != "unreadable"))
+                tools.Children.Add(HistoryButton("Оставить как есть и убрать запись", () => ForgetOperation(op),"Link"));
+            content.Children.Add(tools);
             var card = Card(content); card.Margin = new Thickness(0,0,0,10); return card;
+        }
+
+        async Task ForgetOperation(Dictionary<string, object> op)
+        {
+            if (!Ask("Убрать запись из журнала?", "Настройки Windows останутся такими, какие они сейчас. Вернуть прежние значения через Nolagi после этого не получится.", "Убрать запись")) return;
+            try
+            {
+                string flags = J.B(op,"legacy") ? " -ConfirmLegacy" : "";
+                undoCount = (int)J.N(await Bridge.Run("forget-operation" + flags, new List<string>{ J.S(op,"id") }, null), "undoCount");
+            }
+            catch (Exception ex) { Tell("Не удалось убрать запись", "Журнал и настройки не изменились.\n\n" + ex.Message); }
+            ShowUndo();
         }
 
         async Task ReturnSelected(List<string> ids)
@@ -152,6 +175,7 @@ namespace Pckit
         {
             if (tracker != null && tracker.Recording) { Tell("Идёт замер FPS", "Остановите запись и повторите."); return; }
             string operationId = J.S(op,"id");
+            bool force = command.EndsWith(" -Force");
             var affected = operations.Where(x => op != null ? J.S(x,"id") == operationId :
                 ids == null || J.A(x,"actions").Any(a => ids.Contains(J.S(a,"id")))).ToList();
             bool resume = command == "resume", applying = resume && J.S(op,"kind") != "undo";
@@ -160,6 +184,13 @@ namespace Pckit
             string caption = resume ? "Закончить" : command == "undoall" ? "Вернуть всё" : command == "undo" ? "Вернуть настройку" : "Вернуть операцию";
             string body = applying ? "Nolagi продолжит с незавершённого шага." :
                 "Уже изменённые вручную значения останутся как есть. Для части настроек потребуется перезагрузка.";
+            if (force)
+            {
+                var changed = affected.SelectMany(x => J.A(x,"actions")).SelectMany(a => J.A(a,"steps")).Where(x => J.S(x,"status") == "conflict")
+                    .Select(x => J.S(x,"title") + "\nсейчас " + J.S(x,"current") + ", будет " + J.S(x,"before")).Take(8).ToArray();
+                caption = "Вернуть прежнее";
+                body = "Эти значения изменили после Nolagi. Они будут заменены:\n\n" + string.Join("\n", changed);
+            }
             if (command == "undo" && !reviewed) body = "Будут проверены все записи этой настройки.\n" + body;
             if (!reviewed && !Ask(caption + "?", body, caption)) return;
             string flags = "";
@@ -201,9 +232,11 @@ namespace Pckit
                     if (!applying) cfg.Watched.RemoveAll(id => outcomes.Any(x => x.Key == id && x.Value));
                     if (outcomes.Count > 0)
                     {
-                        cfg.RecordChanges(applying ? "apply" : command, outcomes);
+                        cfg.RecordChanges(applying ? "apply" : "undo", outcomes);
                         historyWriteFailed = !cfg.Save();
-                        Telemetry.Send(applying ? "apply" : "rollback", outcomes);
+                        // только настройки из каталога: имена программ и сетевых адаптеров с ПК не уходят
+                        var known = outcomes.Where(x => items.Any(i => i.Id == x.Key)).ToList();
+                        if (known.Count > 0) Telemetry.Send(applying ? "apply" : "rollback", known);
                     }
                     homeHealth = null; healthError = null; homeCheckStarted = false;
                     var state = await Bridge.Run("state", null, null);

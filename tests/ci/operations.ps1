@@ -20,9 +20,9 @@ foreach ($scriptFile in Get-ChildItem "$env:NolagiTestPayload\engine" -Filter *.
 $script:PckitStateRoot = Join-Path $Root 'state'
 function Get-PckitHardwareProfile { [pscustomobject]@{} }
 function Get-PckitActionAdvice { $null }
-$originalSave = $function:Save-PckitJournal
-$originalWrite = $function:Set-PckitRegValueRaw
-$originalDelete = $function:Remove-PckitRegValueRaw
+$originalSave = ${function:Save-PckitJournal}
+$originalWrite = ${function:Set-PckitRegValueRaw}
+$originalDelete = ${function:Remove-PckitRegValueRaw}
 $script:point=0
 function Test-Checkpoint {
     $script:point++

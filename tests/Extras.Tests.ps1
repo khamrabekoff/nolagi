@@ -145,7 +145,10 @@ try {
     function Restore-PckitNvidiaJournal { param($Entries, [switch]$Run) return @() }
     [void](Restore-PckitJournal -Journal (Read-PckitJournal) -Run -Since '2026-01-01T11:00:00')
     Assert-That 'откат партии вернул значение до неё' ((Get-ItemProperty -LiteralPath $tk).V -eq 'manual') (Get-ItemProperty -LiteralPath $tk).V
-    [void](Restore-PckitJournal -Journal (Read-PckitJournal) -Run)
+    # между партиями значение меняли руками: по умолчанию оно остаётся, исходное возвращается только по явному выбору
+    $rr = Restore-PckitJournal -Journal (Read-PckitJournal) -Run
+    Assert-That 'ручная правка между партиями не затёрта' ($rr.Conflicts -eq 1 -and (Get-ItemProperty -LiteralPath $tk).V -eq 'manual') (Get-ItemProperty -LiteralPath $tk).V
+    [void](Restore-PckitJournal -Journal (Read-PckitJournal) -Run -Force)
     Assert-That 'полный откат вернул исходное' ((Get-ItemProperty -LiteralPath $tk).V -eq 'orig') (Get-ItemProperty -LiteralPath $tk).V
     Remove-Item -LiteralPath $tk -Recurse -Force
 

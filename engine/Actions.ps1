@@ -537,7 +537,8 @@ function Invoke-PckitStepService {
     try {
         if ($changeMode) {
             if ($Journal) {
-                Add-PckitCommandTracked -Journal $Journal -Undo ('sc config "{0}" start= {1}' -f $name, $info.Mode) -Note ('служба {0}' -f $name)
+                Add-PckitCommandTracked -Journal $Journal -Undo ('sc config "{0}" start= {1}' -f $name, $info.Mode) -Note ('служба {0}' -f $name) `
+                    -Probe ('service:' + $name) -Previous $info.Mode -Expected $target
             }
             Invoke-PckitNative { & sc.exe config $name start= $target } | Out-Null
             if ($LASTEXITCODE -ne 0) {
@@ -546,7 +547,8 @@ function Invoke-PckitStepService {
         }
         if ($stopRunning) {
             if ($Journal) {
-                Add-PckitCommandTracked -Journal $Journal -Undo ('net start "{0}"' -f $name) -Note ('служба {0}: запустить' -f $name)
+                Add-PckitCommandTracked -Journal $Journal -Undo ('net start "{0}"' -f $name) -Note ('служба {0}: запустить' -f $name) `
+                    -Probe ('run:' + $name) -Previous 'running' -Expected 'stopped'
             }
             Stop-Service -Name $name -ErrorAction Stop
         }
@@ -567,7 +569,8 @@ function Invoke-PckitStepTask {
 
     try {
         if ($Journal) {
-            Add-PckitCommandTracked -Journal $Journal -Undo ('schtasks /Change /TN "{0}" /ENABLE' -f $path) -Note ('задача {0}' -f $t.TaskName)
+            Add-PckitCommandTracked -Journal $Journal -Undo ('schtasks /Change /TN "{0}" /ENABLE' -f $path) -Note ('задача {0}' -f $t.TaskName) `
+                -Probe ('task:' + $path) -Previous 'enabled' -Expected 'disabled'
         }
         Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
@@ -592,7 +595,8 @@ function Invoke-PckitStepPowercfg {
         if ($Journal) {
             # scheme_current: применить значения, не переключая схему (иначе откат снова включал бы «максимальную»)
             $undo = 'powercfg /setacvalueindex {0} {1} {2} {3} && powercfg /setdcvalueindex {0} {1} {2} {4} && powercfg /setactive scheme_current' -f $scheme, $sub, $set, $prev.Ac, $prev.Dc
-            Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note 'настройка схемы питания'
+            Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note 'настройка схемы питания' `
+                -Probe ('power:{0}|{1}|{2}' -f $scheme, $sub, $set) -Previous ('{0},{1}' -f $prev.Ac, $prev.Dc) -Expected ('{0},{0}' -f $val)
         }
         Invoke-PckitNative { & powercfg /setacvalueindex $scheme $sub $set $val } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
@@ -615,7 +619,7 @@ function Invoke-PckitStepHibernate {
 
     try {
         if ($Journal) {
-            Add-PckitCommandTracked -Journal $Journal -Undo 'powercfg /hibernate on' -Note 'гибернация'
+            Add-PckitCommandTracked -Journal $Journal -Undo 'powercfg /hibernate on' -Note 'гибернация' -Probe 'hibernate' -Previous 'on' -Expected 'off'
         }
         Invoke-PckitNative { & powercfg /hibernate off } | Out-Null
         if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('powercfg код {0}' -f $LASTEXITCODE); Failed = 1 } }
@@ -778,7 +782,8 @@ function Invoke-PckitStepNetPower {
             }
             if ($Journal) {
                 $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-                Add-PckitCommandTracked -Journal $Journal -Undo ('powershell -NoProfile -NonInteractive -EncodedCommand {0}' -f $b64) -Note ('сетевая карта {0}' -f $a.Name)
+                Add-PckitCommandTracked -Journal $Journal -Undo ('powershell -NoProfile -NonInteractive -EncodedCommand {0}' -f $b64) -Note ('сетевая карта {0}' -f $a.Name) `
+                    -Probe ('netpower:' + $a.Name) -Previous 'Enabled' -Expected 'Disabled'
             }
             if ($a.Wmi) { Set-CimInstance -InputObject $a.Wmi -Property @{ Enable = $false } -ErrorAction Stop }
             else { Set-NetAdapterPowerManagement -Name $a.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop }
@@ -861,7 +866,7 @@ function Invoke-PckitAction {
                     $status = 'skip'; $msg = $(if ([string]$step.name -match 'dotaexe') { 'Dota 2 не найдена' } else { 'CS2 не найдена' })
                 } elseif ($Run) {
                     try {
-                        Add-PckitRegTracked -Journal $Journal -Path $path -Name $name -Value $newText -Type 'String'
+                        Add-PckitRegTracked -Journal $Journal -Path $path -Name $name -Value $newText -Type 'String' -Field $key
                         $status = 'ok'
                     } catch {
                         $status = 'fail'; $failed++; $msg = $_.Exception.Message
@@ -901,7 +906,7 @@ function Invoke-PckitAction {
                         if (-not $prev) { throw 'не удалось определить текущую схему питания' }
                         if ($prev -notin $script:PckitPerformancePowerPlans) {
                             if ($Journal) {
-                                Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0}' -f $prev) -Note 'схема электропитания'
+                                Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0}' -f $prev) -Note 'схема электропитания' -Probe 'plan' -Previous $prev -Expected 'performance'
                             }
                             $ultimate, $high, $own = $script:PckitPerformancePowerPlans
                             Invoke-PckitNative { & powercfg /setactive $ultimate } | Out-Null
@@ -909,7 +914,7 @@ function Invoke-PckitAction {
                             if ($LASTEXITCODE -ne 0) {
                                 # на части ПК Windows прячет обе схемы: создаём свою копию; откат вернёт прежнюю и удалит копию
                                 if ($Journal) {
-                                    Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0} && (powercfg /delete {1} & exit /b 0)' -f $prev, $own) -Note 'схема электропитания Nolagi'
+                                    Add-PckitCommandTracked -Journal $Journal -Undo ('powercfg /setactive {0} && (powercfg /delete {1} & exit /b 0)' -f $prev, $own) -Note 'схема электропитания Nolagi' -Probe 'plan' -Previous $prev -Expected 'performance'
                                 }
                                 Invoke-PckitNative { & powercfg /duplicatescheme $ultimate $own } | Out-Null
                                 Invoke-PckitNative { & powercfg /setactive $own } | Out-Null
@@ -927,6 +932,10 @@ function Invoke-PckitAction {
             default {
                 $status = 'skip'; $msg = ('неизвестный шаг: {0}' -f $step.type)
             }
+        }
+        if ($Run -and $Journal) {
+            try { Confirm-PckitNewEntries -Journal $Journal }
+            catch { $status = 'fail'; $failed++; $msg = $_.Exception.Message }
         }
         [void]$results.Add([pscustomobject]@{ Step = $step; Status = $status; Message = $msg })
     }
@@ -969,16 +978,23 @@ function Invoke-PckitActions {
     $total = @($ordered).Count
 
     $script:PckitBatchSince = $since
+    # окно применяет весь список одной операцией и задаёт номер само; отдельный вызов — отдельная операция
+    $ownOperation = -not $script:PckitOperationId
+    if ($ownOperation) { $script:PckitOperationId = New-PckitOperationId }
+    $script:PckitUnverified = @()
     try {
         foreach ($action in $ordered) {
             $i++
             Write-Progress -Activity 'Применение настроек' -Status $action.title -PercentComplete (($i / $total) * 100)
             $script:PckitCurrentAct = [string]$action.id
+            $script:PckitCurrentTitle = [string](Expand-PckitActionText -Action $action -Text ([string]$action.title))
             [void]$results.Add((Invoke-PckitAction -Action $action -Journal $journal -Run:$Run))
         }
     } finally {
         $script:PckitCurrentAct = $null
+        $script:PckitCurrentTitle = $null
         $script:PckitBatchSince = $null
+        if ($ownOperation) { $script:PckitOperationId = $null }
         Write-Progress -Activity 'Применение настроек' -Completed
     }
 

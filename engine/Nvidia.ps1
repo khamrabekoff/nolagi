@@ -274,10 +274,8 @@ function Add-PckitNvTracked {
     if (-not $Journal.Contains('nvidia')) { $Journal.nvidia = New-Object System.Collections.ArrayList }
     # одну настройку записываем один раз: при повторном применении первое «до» не теряем
     foreach ($e in @($Journal.nvidia)) {
-        if (!(Test-PckitVisibleEntry $e) -or (Test-PckitLegacyEntry $e)) { continue }
-        if ($script:PckitBatchSince -and $e -and [string]$e.at -lt $script:PckitBatchSince) { continue }
-        if ($script:PckitCurrentAct -and $e -and [string]$e.act -and [string]$e.act -ne $script:PckitCurrentAct) { continue }
-        if ($e -and [string]$e.exe -eq $Exe -and [uint32]$e.id -eq $Id) { return }
+        if (-not (Test-PckitVisibleEntry $e) -or -not (Test-PckitSameBatch $e)) { continue }
+        if ([string]$e.exe -eq $Exe -and [uint32]$e.id -eq $Id) { return }
     }
     $restore = 'default'
     $value = $null

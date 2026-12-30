@@ -175,7 +175,7 @@ function Invoke-PckitStepWorkGpu {
     if (-not $Run) { return [pscustomobject]@{ Status = 'dry'; Message = ('мощная видеокарта для: {0}' -f ((@($todo | ForEach-Object { Split-Path -Leaf $_.Exe })) -join ', ')); Failed = 0 } }
     $failed = 0; $msgs = @()
     foreach ($t in $todo) {
-        try { Add-PckitRegTracked -Journal $Journal -Path $path -Name $t.Exe -Value (Set-PckitKvValue -Text $t.Text -Key 'GpuPreference' -Value '2') -Type 'String' }
+        try { Add-PckitRegTracked -Journal $Journal -Path $path -Name $t.Exe -Value (Set-PckitKvValue -Text $t.Text -Key 'GpuPreference' -Value '2') -Type 'String' -Field 'GpuPreference' }
         catch { $failed++; $msgs += $_.Exception.Message }
     }
     if ($failed) { return [pscustomobject]@{ Status = 'fail'; Message = ($msgs -join '; '); Failed = $failed } }

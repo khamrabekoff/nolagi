@@ -12,7 +12,7 @@ New-Item -ItemType Directory -Force $obj, $dist | Out-Null
 # payload: only what the app really runs (same layout as the repo). The old pckit profile tools (Packer, Applier, Catalog…)
 # stay in the repo for legacy\, but must not ship inside the exe: they export Wi-Fi profiles and drivers, the app never calls them.
 # tests\Payload.Tests.ps1 fails if bridge.ps1 starts to need a file that is not listed here.
-$engineFiles = 'Actions', 'Bench', 'Clean', 'Common', 'Cs2', 'Diag', 'Driver', 'GamePriority', 'Hardware', 'Health', 'Identity', 'Journal', 'Nvidia', 'RestorePoint', 'Smart', 'Startup', 'Tools', 'Work'
+$engineFiles = 'Actions', 'Bench', 'Clean', 'Common', 'Cs2', 'Diag', 'Driver', 'GamePriority', 'Hardware', 'Health', 'Identity', 'Journal', 'Nvidia', 'Operations', 'RestorePoint', 'Smart', 'Startup', 'Tools', 'Work'
 $dataFiles = 'actions.json', 'work-apps.json', 'work-profile.json'
 $stage = Join-Path $obj 'payload'
 New-Item -ItemType Directory -Force (Join-Path $stage 'app'), (Join-Path $stage 'engine'), (Join-Path $stage 'data') | Out-Null

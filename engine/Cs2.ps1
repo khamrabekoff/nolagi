@@ -345,6 +345,10 @@ function Add-PckitCs2Tracked {
           [string]$Backup, [string]$BeforeHash, [string]$AfterHash, [string]$AfterBlock)
     if (-not $Journal.Contains('cs2')) { $Journal.cs2 = New-Object System.Collections.ArrayList }
     if ($Kind -eq 'launch' -and -not @($Added).Count) { return }
+    # продолжение прерванной операции: файл ещё не заменили, а «как было» уже записано
+    foreach ($e in @($Journal.cs2)) {
+        if ($script:PckitOperationId -and [string]$e.kind -eq $Kind -and $e.file -ieq $File -and [string]$e.beforeHash -eq $BeforeHash -and [string]$e.afterHash -eq $AfterHash -and (Test-PckitSameBatch $e)) { return }
+    }
     Add-PckitJournalEntry -Journal $Journal -Kind cs2 -Entry ([pscustomobject]@{
             kind    = $Kind
             file    = $File
@@ -393,7 +397,7 @@ function Remove-PckitDotaFpsCounter {
     param([switch]$CheckOnly)
     $j = Read-PckitJournal
     $has = $false
-    foreach ($e in @($j.cs2)) { if ($e -and [string]$e.act -eq 'dota.autoexec') { $has = $true } }
+    foreach ($e in @($j.cs2)) { if ((Test-PckitVisibleEntry $e) -and [string]$e.act -eq 'dota.autoexec') { $has = $true } }
     if ($has) {
         if ($CheckOnly) { return $true }
         $r = Restore-PckitJournal -Journal $j -Run -ActionId 'dota.autoexec'

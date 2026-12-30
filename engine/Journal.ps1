@@ -3,6 +3,8 @@
 # (ported from CleanPC 2.1: Set-RegTracked / undo.json)
 
 . (Join-Path $PSScriptRoot 'Identity.ps1')
+. (Join-Path $PSScriptRoot 'Operations.ps1')
+$script:PckitUnverified = @()
 $script:PckitStateRoot = $null
 $script:PckitJournalKinds = @('registry', 'regkeys', 'files', 'commands', 'nvidia', 'cs2')
 
@@ -64,6 +66,8 @@ function New-PckitJournal {
         commands = New-Object System.Collections.ArrayList
         nvidia   = New-Object System.Collections.ArrayList
         cs2      = New-Object System.Collections.ArrayList
+        pending  = $null         # прерванная операция этого пользователя
+        pendingOthers = @()      # и других пользователей этого ПК: их увидят они сами
     }
 }
 
@@ -99,6 +103,11 @@ function Read-PckitJournal {
     foreach ($k in $script:PckitJournalKinds) {
         foreach ($e in @($data.$k)) { if ($e) { [void]$journal.$k.Add($e) } }
     }
+    foreach ($p in @($data.pending) + @($data.pendingOthers)) {
+        if (-not $p -or -not $p.id) { continue }
+        if (-not $journal.pending -and (Test-PckitVisibleEntry $p) -and -not (Test-PckitLegacyEntry $p)) { $journal.pending = $p }
+        else { $journal.pendingOthers += $p }
+    }
     return $journal
 }
 
@@ -125,8 +134,11 @@ function Save-PckitJournal {
 function Add-PckitJournalEntry {
     param($Journal, [string]$Kind, $Entry)
 
+    Set-PckitEntryField $Entry 'ownerSid' (Get-PckitOwnerSid)
+    if ($script:PckitOperationId) { Set-PckitEntryField $Entry 'operationId' $script:PckitOperationId }
+    if ($script:PckitCurrentTitle) { Set-PckitEntryField $Entry 'actTitle' $script:PckitCurrentTitle }
     if ($script:PckitCurrentAct) {
-        $Entry | Add-Member -NotePropertyName act -NotePropertyValue $script:PckitCurrentAct
+        Set-PckitEntryField $Entry 'act' $script:PckitCurrentAct
         $Entry.at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffffff')
     }
     $entries = $Journal.$Kind
@@ -138,6 +150,7 @@ function Add-PckitJournalEntry {
             throw ('Не удалось записать данные для отката: {0}' -f $_.Exception.Message)
         }
     }
+    if ($Kind -ne 'registry') { $script:PckitUnverified = @($script:PckitUnverified) + [pscustomobject]@{ Kind = $Kind; Entry = $Entry } }
 }
 
 function Test-PckitJournalEmpty {
@@ -145,10 +158,11 @@ function Test-PckitJournalEmpty {
     return (Get-PckitJournalCount -Journal $Journal) -eq 0
 }
 
+# сколько изменений может вернуть этот пользователь; чужие записи не считаем и не показываем
 function Get-PckitJournalCount {
     param($Journal)
     $n = 0
-    foreach ($k in $script:PckitJournalKinds) { $n += @($Journal.$k | Where-Object { $_ }).Count }
+    foreach ($k in $script:PckitJournalKinds) { $n += @($Journal.$k | Where-Object { Test-PckitVisibleEntry $_ }).Count }
     return $n
 }
 
@@ -215,8 +229,65 @@ function Get-PckitRegValueInfo {
     return [pscustomobject]@{
         Existed = $true
         Type    = $item.GetValueKind($Name).ToString()
-        Value   = $item.GetValue($Name)
+        # переменные вида %SystemRoot% не раскрываем: иначе возврат записал бы готовый путь
+        Value   = $item.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     }
+}
+
+# запись этой же операции и этого же действия об этом же значении: «как было» храним одно, первое.
+# В новой операции запись новая — иначе вернуть только её было бы нельзя. Чужие и старые записи не трогаем.
+function Test-PckitSameBatch {
+    param($Entry)
+    if (-not (Test-PckitVisibleEntry $Entry) -or (Test-PckitLegacyEntry $Entry)) { return $false }
+    if ($script:PckitOperationId) { if ([string]$Entry.operationId -ne $script:PckitOperationId) { return $false } }
+    elseif ($script:PckitBatchSince -and [string]$Entry.at -lt $script:PckitBatchSince) { return $false }
+    # запись другого действия — не наша: у каждого действия своё «до» (возврат по одному)
+    return (-not $script:PckitCurrentAct -or -not [string]$Entry.act -or [string]$Entry.act -eq $script:PckitCurrentAct)
+}
+
+# записать в журнал «было» и «поставим» для значения реестра. При продолжении прерванной операции запись уже есть:
+# если с тех пор значение изменил кто-то другой, не затираем его
+function Add-PckitRegEntry {
+    param($Journal, [string]$Path, [string]$Name, [string]$Field, [bool]$ExpectedExists, $Expected, [string]$ExpectedType)
+    $entry = $null
+    foreach ($e in $Journal.registry) {
+        if ($e.path -ieq $Path -and $e.name -ieq $Name -and [string]$e.field -ieq $Field -and (Test-PckitSameBatch $e)) { $entry = $e; break }
+    }
+    if ($entry) {
+        if ((Get-PckitEntryState registry $entry).Status -eq 'conflict') { throw 'Значение изменила другая программа. Оставлено как есть.' }
+        Set-PckitEntryField $entry 'expectedExists' $ExpectedExists
+        Set-PckitEntryField $entry 'expected' $Expected
+        Set-PckitEntryField $entry 'expectedType' $ExpectedType
+        Set-PckitEntryField $entry 'verified' $false
+        return $entry
+    }
+    $info = Get-PckitRegValueInfo -Path $Path -Name $Name
+    # только для значения «по умолчанию» (пустое имя): пустой ключ сам по себе меняет поведение Windows
+    $madeRoot = if ($ExpectedExists -and $Name -eq '') { Get-PckitMissingRoot -Path $Path } else { $null }
+    $entry = [pscustomobject]@{
+        path    = $Path
+        name    = $Name
+        existed = [bool]($info -and $info.Existed)
+        type    = if ($info) { $info.Type } else { $null }
+        value   = if ($info) { $info.Value } else { $null }
+        at      = (Get-Date).ToString('s')
+        field   = $Field
+        expectedExists = $ExpectedExists
+        expectedType   = $ExpectedType
+        expected       = $Expected
+        verified       = $false
+    }
+    # ключи, которых до нас не было: при откате пустые убираем
+    if ($madeRoot) { $entry | Add-Member -NotePropertyName createdRoot -NotePropertyValue $madeRoot }
+    Add-PckitJournalEntry -Journal $Journal -Kind registry -Entry $entry
+    return $entry
+}
+
+function Confirm-PckitRegEntry {
+    param($Journal, $Entry)
+    if ((Get-PckitEntryState registry $Entry).Status -ne 'ok') { throw 'Windows не подтвердила запись значения.' }
+    $Entry.verified = $true
+    if ($script:PckitCurrentAct -or $script:PckitWriteJournalBeforeChange) { [void](Save-PckitJournal -Journal $Journal) }
 }
 
 function Add-PckitRegTracked {
@@ -225,63 +296,21 @@ function Add-PckitRegTracked {
         [string]$Path,
         [string]$Name,
         $Value,
-        [string]$Type = 'DWord'
+        [string]$Type = 'DWord',
+        [string]$Field = ''   # поле составной строки («a=1;b=2;»): сравниваем и возвращаем только его
     )
-
-    $already = $null
-    # одно значение пишем один раз за партию; в новой партии — снова (её «до» нужно для отката только этой партии)
-    foreach ($e in $Journal.registry) {
-        if ($script:PckitBatchSince -and [string]$e.at -lt $script:PckitBatchSince) { continue }
-        # запись другого действия этой же партии — не наша: у каждого действия своё «до» (откат по одному)
-        if ($script:PckitCurrentAct -and [string]$e.act -and [string]$e.act -ne $script:PckitCurrentAct) { continue }
-        if ($e.path -ieq $Path -and $e.name -ieq $Name) { $already = $e; break }
-    }
-    if (-not $already) {
-        $info = Get-PckitRegValueInfo -Path $Path -Name $Name
-        # только для значения «по умолчанию» (пустое имя): пустой ключ сам по себе меняет поведение Windows
-        $madeRoot = if ($Name -eq '') { Get-PckitMissingRoot -Path $Path } else { $null }
-        $entry = [pscustomobject]@{
-            path    = $Path
-            name    = $Name
-            existed = [bool]($info -and $info.Existed)
-            type    = if ($info) { $info.Type } else { $null }
-            value   = if ($info) { $info.Value } else { $null }
-            at      = (Get-Date).ToString('s')
-        }
-        # ключи, которых до нас не было: при откате пустые убираем
-        if ($madeRoot) { $entry | Add-Member -NotePropertyName createdRoot -NotePropertyValue $madeRoot }
-        Add-PckitJournalEntry -Journal $Journal -Kind registry -Entry $entry
-    }
-
+    $entry = Add-PckitRegEntry -Journal $Journal -Path $Path -Name $Name -Field $Field -ExpectedExists $true -Expected $Value -ExpectedType $Type
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force -ErrorAction SilentlyContinue | Out-Null }
     Set-PckitRegValueRaw -Path $Path -Name $Name -Value $Value -Type $Type
+    Confirm-PckitRegEntry -Journal $Journal -Entry $entry
 }
 
 function Remove-PckitRegTracked {
     param($Journal, [string]$Path, [string]$Name)
-
-    $already = $null
-    # одно значение пишем один раз за партию; в новой партии — снова (её «до» нужно для отката только этой партии)
-    foreach ($e in $Journal.registry) {
-        if ($script:PckitBatchSince -and [string]$e.at -lt $script:PckitBatchSince) { continue }
-        # запись другого действия этой же партии — не наша: у каждого действия своё «до» (откат по одному)
-        if ($script:PckitCurrentAct -and [string]$e.act -and [string]$e.act -ne $script:PckitCurrentAct) { continue }
-        if ($e.path -ieq $Path -and $e.name -ieq $Name) { $already = $e; break }
-    }
-    if (-not $already -and (Test-PckitRegValue -Path $Path -Name $Name)) {
-        $info = Get-PckitRegValueInfo -Path $Path -Name $Name
-        Add-PckitJournalEntry -Journal $Journal -Kind registry -Entry ([pscustomobject]@{
-                path    = $Path
-                name    = $Name
-                existed = $true
-                type    = $info.Type
-                value   = $info.Value
-                at      = (Get-Date).ToString('s')
-            })
-    }
-    if (Test-PckitRegValue -Path $Path -Name $Name) {
-        try { Remove-PckitRegValueRaw -Path $Path -Name $Name } catch { }
-    }
+    if (-not (Test-PckitRegValue -Path $Path -Name $Name)) { return }
+    $entry = Add-PckitRegEntry -Journal $Journal -Path $Path -Name $Name -ExpectedExists $false
+    Remove-PckitRegValueRaw -Path $Path -Name $Name
+    Confirm-PckitRegEntry -Journal $Journal -Entry $entry
 }
 
 function Add-PckitFileTracked {
@@ -304,12 +333,17 @@ function Add-PckitRegKeyTracked {
 }
 
 function Add-PckitCommandTracked {
-    param($Journal, [string]$Undo, [string]$Note = '')
-    Add-PckitJournalEntry -Journal $Journal -Kind commands -Entry ([pscustomobject]@{
-            undo = $Undo
-            note = $Note
-            at   = (Get-Date).ToString('s')
-        })
+    # -Probe: что прочитать, чтобы сравнить (см. Read-PckitProbe); -Previous/-Expected — было и поставили
+    param($Journal, [string]$Undo, [string]$Note = '', [string]$Probe = '', [string]$Previous = '', [string]$Expected = '')
+    # продолжение прерванной операции: первое «как было» уже записано
+    foreach ($e in @($Journal.commands)) {
+        if ($Probe -and $script:PckitOperationId -and [string]$e.probe -eq $Probe -and (Test-PckitSameBatch $e) -and ($Probe -ne 'plan' -or [string]$e.undo -eq $Undo)) { return }
+    }
+    $entry = [pscustomobject]@{ undo = $Undo; note = $Note; at = (Get-Date).ToString('s') }
+    if ($Probe) {
+        $entry | Add-Member -NotePropertyMembers ([ordered]@{ probe = $Probe; previous = $Previous; expected = $Expected; verified = $false })
+    }
+    Add-PckitJournalEntry -Journal $Journal -Kind commands -Entry $entry
 }
 
 function Get-PckitUndoPlan {
@@ -407,216 +441,190 @@ function Get-PckitUndoCommandOrder {
     return , @($early + $late)
 }
 
-function Restore-PckitJournal {
-    param($Journal, [switch]$Run, [string]$Since, [string]$ActionId)
-
-    # -Since: откатить только то, что записано начиная с этого времени (последняя партия)
-    # -ActionId: откатить только записи одного действия (поле act, ставит Invoke-PckitActions)
-    $sel = New-PckitJournal
-    $rest = New-PckitJournal
-    $rest.created = [string]$Journal.created
-    foreach ($k in $script:PckitJournalKinds) {
-        foreach ($e in @($Journal.$k)) {
-            if (-not $e) { continue }
-            $pick = if ($ActionId) { [string]$e.act -eq $ActionId } else { -not $Since -or [string]$e.at -ge $Since }
-            if ($pick) { [void]$sel.$k.Add($e) } else { [void]$rest.$k.Add($e) }
+# вернуть прежнее значение реестра; в составной строке — только своё поле
+function Restore-PckitRegistryEntry {
+    param($Entry, [bool]$AlreadyBack)
+    if (-not $AlreadyBack) {
+        $value = $Entry.value; $type = [string]$Entry.type; $write = [bool]$Entry.existed
+        if ($Entry.field) {
+            $now = Get-PckitRegValueInfo -Path $Entry.path -Name ([string]$Entry.name)
+            $value = Get-PckitRestoredText -Entry $Entry -Text $(if ($now) { [string]$now.Value } else { '' })
+            $type = 'String'
+            # строку, которой до нас не было, убираем, только если в ней не осталось чужих полей
+            $write = $Entry.existed -or [bool]$value.Trim(';', ' ')
+        }
+        if ($write) {
+            if (-not (Test-Path -LiteralPath $Entry.path)) { New-Item -Path $Entry.path -Force | Out-Null }
+            # после JSON массивы приходят как object[] — возвращаем нужный тип реестра
+            switch ($type) {
+                'Binary'      { $value = [byte[]]@($value) }
+                'MultiString' { $value = [string[]]@($value) }
+                'DWord'       { $value = [int]$value }
+                'QWord'       { $value = [long]$value }
+            }
+            Set-PckitRegValueRaw -Path $Entry.path -Name ([string]$Entry.name) -Value $value -Type $type
+        } elseif (Test-PckitRegValue -Path $Entry.path -Name $Entry.name) {
+            Remove-PckitRegValueRaw -Path $Entry.path -Name ([string]$Entry.name)
+        }
+        if ($Entry.PSObject.Properties['expectedExists']) {
+            $state = Get-PckitEntryState registry $Entry
+            if (-not (Test-PckitSameText $state.Current $state.Before)) { throw 'Windows не подтвердила возврат значения.' }
         }
     }
-    # откат одного действия, когда то же значение потом меняло другое действие: значение не трогаем
-    # (оно сейчас принадлежит более позднему), а наше «как было до pckit» передаём его записи —
-    # тогда выключение позднего действия вернёт настоящее исходное значение
-    $chained = 0
-    if ($ActionId) {
-        $keyOf = @{
-            registry = { param($x) ('{0}|{1}' -f ([string]$x.path).ToLowerInvariant(), ([string]$x.name).ToLowerInvariant()) }
-            nvidia   = { param($x) ('{0}|{1}' -f ([string]$x.exe).ToLowerInvariant(), [string]$x.id) }
+    # ключи, созданные самим pckit: убираем, если в них не осталось значений
+    if (-not $Entry.existed -and $Entry.createdRoot -and (Test-Path -LiteralPath $Entry.createdRoot)) {
+        $left = @(Get-Item -LiteralPath $Entry.createdRoot) + @(Get-ChildItem -LiteralPath $Entry.createdRoot -Recurse -ErrorAction SilentlyContinue)
+        $busy = @($left | Where-Object { $_.ValueCount -gt 0 })
+        if ($busy.Count -eq 0) { Remove-Item -LiteralPath $Entry.createdRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Restore-PckitFileEntry {
+    param($Entry)
+    if (-not (Test-Path -LiteralPath $Entry.backup)) { throw 'резервная копия файла не найдена' }
+    $msg = ''
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Entry.target) -ErrorAction Stop | Out-Null
+    $saved = $null
+    if (Test-Path -LiteralPath $Entry.target -ErrorAction Stop) {
+        $side = $Entry.target.TrimEnd([char[]]@('/', '\')) + '.nolagi-' + [guid]::NewGuid().ToString('N')
+        Move-Item -LiteralPath $Entry.target -Destination $side -ErrorAction Stop
+        $saved = $side
+        $msg = "предыдущая версия сохранена: $saved"
+    }
+    try {
+        Move-Item -LiteralPath $Entry.backup -Destination $Entry.target -ErrorAction Stop
+    } catch {
+        if ($saved -and !(Test-Path -LiteralPath $Entry.target)) {
+            try { Move-Item -LiteralPath $saved -Destination $Entry.target -ErrorAction Stop }
+            catch { throw "Не удалось вернуть текущую версию. Она сохранена: $saved" }
+        } elseif ($saved) { throw "Ошибка восстановления. Текущая версия сохранена: $saved" }
+        throw
+    }
+    return $msg
+}
+
+# вернуть одну запись: { Status = ok|skip|fail|conflict; Message }
+function Restore-PckitEntry {
+    param([string]$Kind, $Entry, [switch]$Force)
+    $res = { param($s, $m) [pscustomobject]@{ Status = $s; Message = [string]$m } }
+    try {
+        $state = Get-PckitEntryState $Kind $Entry
+        if ($state.Status -eq 'unreadable') { return (& $res 'fail' ('не удалось прочитать текущее значение, ничего не меняли: ' + $state.Current)) }
+        if ($state.Status -eq 'conflict' -and -not $Force) { return (& $res 'conflict' 'значение изменили после Nolagi, оставлено как есть') }
+        $back = $state.Status -eq 'restored'
+        switch ($Kind) {
+            'registry' { Restore-PckitRegistryEntry -Entry $Entry -AlreadyBack $back }
+            'files'    { return (& $res 'ok' (Restore-PckitFileEntry -Entry $Entry)) }
+            'regkeys'  {
+                if (-not (Test-Path -LiteralPath $Entry.backup)) { throw 'резервная копия ветки реестра не найдена' }
+                Invoke-PckitNative { & reg import $Entry.backup } | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "reg код $LASTEXITCODE" }
+            }
+            'cs2'      { return (Restore-PckitCs2Entry -Entry $Entry) }
+            'nvidia'   { if (-not $back) { return @(Restore-PckitNvidiaJournal -Entries @($Entry) -Run)[0] } }
+            'commands' {
+                if ($Entry.dnsId) { if (-not $back) { Restore-PckitDnsCommand -Entry $Entry | Out-Null } }
+                # для схемы питания команда ещё и удаляет нашу копию схемы, поэтому выполняем её всегда
+                elseif (-not $back -or $Entry.probe -eq 'plan') { return (Invoke-PckitUndoCommand -Undo ([string]$Entry.undo)) }
+            }
         }
-        foreach ($k in $keyOf.Keys) {
-            $keepSel = New-Object System.Collections.ArrayList
-            # Journal order resolves ties when several writes share the same second.
-            $owners = @{}
+        return (& $res 'ok' '')
+    } catch {
+        $msg = $_.Exception.Message
+        if ($Kind -eq 'registry' -and (Get-Command Format-PckitRegError -ErrorAction SilentlyContinue)) { $msg = Format-PckitRegError -Err $_ -Path ([string]$Entry.path) }
+        return (& $res 'fail' $msg)
+    }
+}
+
+function Restore-PckitJournal {
+    param($Journal, [switch]$Run, [string]$Since, [string]$ActionId, [string]$OperationId, [switch]$ConfirmLegacy, [switch]$Force)
+
+    # -Since: только то, что записано начиная с этого времени (последняя партия)
+    # -ActionId: только записи одного действия; -OperationId: одна операция («Применить» целиком)
+    # -ConfirmLegacy: пользователь подтвердил, что старые записи без владельца — его
+    # -Force: вернуть прежнее, даже если значение потом изменили не через Nolagi
+    # Чужие записи не выбираются никогда. Каждый возвращённый шаг сразу сохраняется в журнале: обрыв ничего не теряет.
+    $labels = @{ registry = 'параметр'; regkeys = 'ветка реестра'; files = 'файл'; commands = 'команда'; nvidia = 'видеокарта'; cs2 = 'CS2' }
+    $result = New-Object System.Collections.ArrayList
+    $count = @{ ok = 0; fail = 0; skip = 0; conflict = 0; dry = 0 }
+    $unconfirmed = 0
+    $note = {
+        param($Kind, $Entry, $Status, $Msg)
+        $count[$Status]++
+        [void]$result.Add([pscustomobject]@{ Kind = $labels[$Kind]; Title = (Get-PckitEntryTitle $Kind $Entry); Status = $Status; Message = $Msg; Act = [string]$Entry.act; ActTitle = [string]$Entry.actTitle })
+    }
+    $sel = @{}
+    foreach ($k in $script:PckitJournalKinds) {
+        $sel[$k] = New-Object System.Collections.ArrayList
+        foreach ($e in @($Journal.$k)) {
+            if (-not (Test-PckitVisibleEntry $e)) { continue }
+            $pick = if ($OperationId) { (Get-PckitEntryGroup $e) -eq $OperationId } elseif ($ActionId) { [string]$e.act -eq $ActionId } else { -not $Since -or [string]$e.at -ge $Since }
+            if (-not $pick) { continue }
+            if (-not $ConfirmLegacy -and -not (Test-PckitRestorableEntry $e)) {
+                $unconfirmed++
+                & $note $k $e 'skip' 'старая запись без владельца: подтвердите, что она ваша'
+                continue
+            }
+            [void]$sel[$k].Add($e)
+        }
+    }
+
+    # Возвращаем часть операций, а то же значение потом меняла другая операция Nolagi: значение не трогаем
+    # (оно сейчас принадлежит более поздней), а наше «как было» передаём ей — тогда её возврат даст настоящее исходное значение.
+    $saved = $false
+    if ($ActionId -or $OperationId -or $Since) {
+        foreach ($k in 'registry', 'nvidia', 'commands') {
+            $later = New-Object System.Collections.ArrayList
             $entries = @($Journal.$k)
             [array]::Reverse($entries)
             foreach ($e in $entries) {
-                if (-not $e) { continue }
-                $key = & $keyOf[$k] $e
-                if ($e.act -ne $ActionId) { $owners[$key] = $e; continue }
-                $later = $owners[$key]
-                if (-not $later) { $keepSel.Insert(0, $e); continue }
-                if ($k -eq 'registry') { $later.existed = $e.existed; $later.type = $e.type; $later.value = $e.value; if ($e.createdRoot) { $later | Add-Member -NotePropertyName createdRoot -NotePropertyValue $e.createdRoot -Force } }
-                else { $later.restore = $e.restore; $later.value = $e.value }
-                $chained++
-            }
-            $sel.$k = $keepSel
-        }
-    }
-    $original = $Journal
-    $Journal = $sel
-    # что не получилось вернуть — остаётся в журнале для повтора; вернувшееся и невозвратимое (skip) — убираем
-    $keep = New-PckitJournal
-
-    $result = New-Object System.Collections.ArrayList
-    $ok = 0
-    $failed = 0
-    $note = {
-        param($Kind, $Title, $Status, $Msg, $ListName, $Entry)
-        if ($Status -eq 'ok') { $script:__ok++ } elseif ($Status -eq 'fail') { $script:__failed++; [void]$keep.$ListName.Add($Entry) }
-        [void]$result.Add([pscustomobject]@{ Kind = $Kind; Title = $Title; Status = $Status; Message = $Msg; Act = $(if ($Entry) { [string]$Entry.act } else { '' }) })
-    }
-    $script:__ok = 0; $script:__failed = 0
-    # переданное более поздней настройке — тоже «вернули»: значение уже не наше
-    for ($c = 0; $c -lt $chained; $c++) { & $note 'параметр' 'передан более поздней настройке' 'ok' '' 'registry' $null }
-
-    # CS2: убрать только своё (параметр запуска, блок в autoexec.cfg), остальное пользователя не трогаем
-    $cs2 = @($Journal.cs2)
-    [array]::Reverse($cs2)
-    foreach ($e in $cs2) {
-        if (-not $e) { continue }
-        $status = 'dry'; $msg = ''
-        if ($Run) { $r = Restore-PckitCs2Entry -Entry $e; $status = $r.Status; $msg = $r.Message }
-        & $note 'CS2' (Get-PckitCs2EntryTitle $e) $status $msg 'cs2' $e
-    }
-
-    # files: newest first
-    $files = @($Journal.files)
-    [array]::Reverse($files)
-    foreach ($e in $files) {
-        if (-not $e) { continue }
-        $status = 'dry'
-        $msg = ''
-        if ($Run) {
-            try {
-                if (Test-Path -LiteralPath $e.backup) {
-                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $e.target) -ErrorAction Stop | Out-Null
-                    $saved = $null
-                    if (Test-Path -LiteralPath $e.target -ErrorAction Stop) {
-                        $side = $e.target.TrimEnd([char[]]@('/', '\')) + '.nolagi-' + [guid]::NewGuid().ToString('N')
-                        Move-Item -LiteralPath $e.target -Destination $side -ErrorAction Stop
-                        $saved = $side
-                        $msg = "предыдущая версия сохранена: $saved"
-                    }
-                    try {
-                        Move-Item -LiteralPath $e.backup -Destination $e.target -ErrorAction Stop
-                    } catch {
-                        if ($saved -and !(Test-Path -LiteralPath $e.target)) {
-                            try { Move-Item -LiteralPath $saved -Destination $e.target -ErrorAction Stop }
-                            catch { throw "Не удалось вернуть текущую версию. Она сохранена: $saved" }
-                        } elseif ($saved) { throw "Ошибка восстановления. Текущая версия сохранена: $saved" }
-                        throw
-                    }
-                    $status = 'ok'
-                } else {
-                    $status = 'fail'; $msg = 'резервная копия файла не найдена'
+                if (-not (Test-PckitVisibleEntry $e)) { continue }
+                if (-not $sel[$k].Contains($e)) { [void]$later.Add($e); continue }
+                $next = Find-PckitLaterEntry $k $e $later
+                if (-not $next) { continue }
+                $sel[$k].Remove($e)
+                if (-not (Test-PckitEntryFollows $k $e $next)) { & $note $k $e 'conflict' 'между операциями Nolagi значение меняли вручную, оставлено как есть'; continue }
+                if ($Run) {
+                    Move-PckitEntryBefore $k $e $next
+                    $Journal.$k.Remove($e)
+                    $saved = $true
                 }
-            } catch {
-                $status = 'fail'; $msg = $_.Exception.Message
+                & $note $k $e 'ok' 'это значение позже изменила другая настройка Nolagi, вернётся вместе с ней'
             }
         }
-        & $note 'файл' ([string]$e.target) $status $msg 'files' $e
+        if ($saved) { [void](Save-PckitJournal -Journal $Journal) }
     }
 
-    # registry keys
-    $keys = @($Journal.regkeys)
-    [array]::Reverse($keys)
-    foreach ($e in $keys) {
-        if (-not $e) { continue }
-        $status = 'dry'
-        $msg = ''
-        if ($Run) {
-            try {
-                if (Test-Path -LiteralPath $e.backup) {
-                    Invoke-PckitNative { & reg import $e.backup } | Out-Null
-                    if ($LASTEXITCODE -eq 0) { $status = 'ok' } else { $status = 'fail'; $msg = "reg код $LASTEXITCODE" }
-                } else {
-                    $status = 'fail'; $msg = 'резервная копия ветки реестра не найдена'
-                }
-            } catch {
-                $status = 'fail'; $msg = $_.Exception.Message
+    foreach ($k in 'cs2', 'files', 'regkeys', 'registry', 'commands', 'nvidia') {
+        # новые записи — первыми; у команд запуск служб идёт в самом конце
+        $list = @($sel[$k])
+        if ($k -eq 'commands') { $list = @(Get-PckitUndoCommandOrder -Commands $list) | ForEach-Object { $_ } } else { [array]::Reverse($list) }
+        foreach ($e in $list) {
+            if (-not $e) { continue }
+            if (-not $Run) { & $note $k $e 'dry' ''; continue }
+            $r = Restore-PckitEntry -Kind $k -Entry $e -Force:$Force
+            # не получилось, пропущено или изменено не нами — запись остаётся, чтобы можно было повторить
+            if ($r.Status -eq 'ok') {
+                $Journal.$k.Remove($e)
+                [void](Save-PckitJournal -Journal $Journal)
+                $saved = $true
             }
-        }
-        & $note 'ветка реестра' ([string]$e.key) $status $msg 'regkeys' $e
-    }
-
-    # registry values: reverse order
-    $values = @($Journal.registry)
-    [array]::Reverse($values)
-    foreach ($e in $values) {
-        if (-not $e) { continue }
-        $status = 'dry'
-        $msg = ''
-        if ($Run) {
-            try {
-                if ($e.existed) {
-                    if (-not (Test-Path -LiteralPath $e.path)) { New-Item -Path $e.path -Force | Out-Null }
-                    # после JSON массивы приходят как object[] — возвращаем нужный тип реестра
-                    $val = $e.value
-                    switch ([string]$e.type) {
-                        'Binary'      { $val = [byte[]]@($val) }
-                        'MultiString' { $val = [string[]]@($val) }
-                        'DWord'       { $val = [int]$val }
-                        'QWord'       { $val = [long]$val }
-                    }
-                    Set-PckitRegValueRaw -Path $e.path -Name ([string]$e.name) -Value $val -Type ([string]$e.type)
-                } else {
-                    if (Test-PckitRegValue -Path $e.path -Name $e.name) {
-                        Remove-PckitRegValueRaw -Path $e.path -Name ([string]$e.name)
-                    }
-                    # ключи, созданные самим pckit: убираем, если в них не осталось значений
-                    if ($e.createdRoot -and (Test-Path -LiteralPath $e.createdRoot)) {
-                        $left = @(Get-Item -LiteralPath $e.createdRoot) + @(Get-ChildItem -LiteralPath $e.createdRoot -Recurse -ErrorAction SilentlyContinue)
-                        $busy = @($left | Where-Object { $_.ValueCount -gt 0 })
-                        if ($busy.Count -eq 0) { Remove-Item -LiteralPath $e.createdRoot -Recurse -Force -ErrorAction SilentlyContinue }
-                    }
-                }
-                $status = 'ok'
-            } catch {
-                $status = 'fail'
-                $msg = if (Get-Command Format-PckitRegError -ErrorAction SilentlyContinue) { Format-PckitRegError -Err $_ -Path ([string]$e.path) } else { $_.Exception.Message }
-            }
-        }
-        & $note 'параметр' ('{0} :: {1}' -f $e.path, $e.name) $status $msg 'registry' $e
-    }
-
-    # commands
-    foreach ($e in (Get-PckitUndoCommandOrder -Commands $Journal.commands)) {
-        $status = 'dry'
-        $msg = ''
-        if ($Run) {
-            try { $r = Invoke-PckitUndoCommand -Undo ([string]$e.undo); $status = $r.Status; $msg = $r.Message }
-            catch { $status = 'fail'; $msg = $_.Exception.Message }
-        }
-        & $note 'команда' ([string]$e.undo) $status $msg 'commands' $e
-    }
-
-    # профиль драйвера NVIDIA
-    if (@($Journal.nvidia | Where-Object { $_ }).Count) {
-        foreach ($r in @(Restore-PckitNvidiaJournal -Entries @($Journal.nvidia) -Run:$Run)) {
-            & $note $r.Kind $r.Title $r.Status $r.Message 'nvidia' $r.Entry
+            & $note $k $e $r.Status $r.Message
         }
     }
-    $ok = $script:__ok; $failed = $script:__failed
-
-    if ($Run) {
-        # в журнале остаются более ранние партии и то, что не удалось вернуть
-        # Retrying in reverse order twice would restore the wrong values on stacked changes.
-        foreach ($k in $script:PckitJournalKinds) {
-            if (-not $keep.$k.Count) { continue }
-            $remaining = New-Object System.Collections.ArrayList
-            foreach ($e in $original.$k) {
-                if ($rest.$k.Contains($e) -or $keep.$k.Contains($e)) { [void]$remaining.Add($e) }
-            }
-            $rest.$k = $remaining
-        }
-        Save-PckitJournal -Journal $rest | Out-Null
-    }
+    if ($Run -and -not $saved) { [void](Save-PckitJournal -Journal $Journal) }
 
     return [pscustomobject]@{
-        Items  = $result.ToArray()
-        Ok     = $ok
-        Failed = $failed
-        Run    = [bool]$Run
+        Items       = $result.ToArray()
+        Ok          = $count.ok
+        Failed      = $count.fail
+        Skipped     = $count.skip
+        Conflicts   = $count.conflict
+        Unconfirmed = $unconfirmed
+        Run         = [bool]$Run
     }
 }
+
 function Get-PckitJournalSummary {
     param($Journal)
 
