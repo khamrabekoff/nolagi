@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Nolagi — поднять FPS в CS2 и Dota 2: бесплатная оптимизация Windows для игр</title>
-<meta name="description" content="Nolagi — бесплатная программа для Windows: настройки под ваш ПК для CS2, Dota 2 и других игр, игровой режим, замер FPS и 1% low в любой игре, мониторинг видеокарты, возврат настроек из журнала. Без вмешательства в игры.">
+<meta name="description" content="Nolagi — бесплатная программа для Windows: настройки под ваш ПК для CS2, Dota 2 и других игр, игровой режим, замер FPS и 1% low в любой игре, мониторинг видеокарты, возврат настроек в один клик. Без вмешательства в игры.">
 <link rel="canonical" href="https://nolagiapp.com/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#04060a">
@@ -13,7 +13,7 @@
 <meta property="og:locale" content="ru_RU">
 <meta property="og:site_name" content="Nolagi">
 <meta property="og:title" content="Nolagi — больше FPS и меньше фризов в CS2 и Dota 2">
-<meta property="og:description" content="Бесплатно. Настройки под ваш ПК, FPS в любой игре, возврат настроек из журнала. Без драйверов, без вмешательства в игры.">
+<meta property="og:description" content="Бесплатно. Настройки под ваш ПК, FPS в любой игре, настройки можно вернуть. Без драйверов, без вмешательства в игры.">
 <meta property="og:url" content="https://nolagiapp.com/">
 <meta property="og:image" content="https://nolagiapp.com/img/1-moy-pk.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -27,7 +27,7 @@
   "name": "Nolagi",
   "operatingSystem": "Windows 10, Windows 11",
   "applicationCategory": "UtilitiesApplication",
-  "description": "Бесплатная оптимизация Windows для игр: настройки под ваш ПК для CS2 и Dota 2, игровой режим, замер FPS в любой игре, мониторинг, возврат настроек из журнала.",
+  "description": "Бесплатная оптимизация Windows для игр: настройки под ваш ПК для CS2 и Dota 2, игровой режим, замер FPS в любой игре, мониторинг, возврат настроек.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "RUB" },
   "downloadUrl": "https://github.com/khamrabekoff/nolagi/releases/latest/download/Nolagi.exe",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -52,7 +52,7 @@
     "name": "Какие изменения можно вернуть?",
     "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Во вкладке «Откат» можно вернуть одну настройку, всё одно применение или все записи журнала. Если значение потом изменили вы или другая программа, Nolagi покажет разницу и оставит его. Очистка файлов и удаление приложений необратимы. Проверьте пути, размер и список драйверов перед удалением. Файлы моложе суток в Temp остаются."
+      "text": "В «Истории» можно вернуть одну настройку, одно применение или всё сразу. Если значение потом изменили вы или другая программа, Nolagi покажет разницу и оставит его. Очистка файлов и удаление приложений необратимы. Проверьте пути, размер и список драйверов перед удалением. Файлы моложе суток в Temp остаются."
     }
   },
   {
@@ -84,7 +84,7 @@
     "name": "Как Nolagi обновляется?",
     "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Перед заменой файла программа сверяет подпись автора и повторно проверяет доступность выпуска. До успешного запуска и проверки ПК сохраняется предыдущая версия. В параметрах можно выключить автоматическую установку."
+      "text": "Перед заменой файла программа сверяет подпись автора и повторно проверяет доступность выпуска. До успешного запуска и проверки ПК сохраняется предыдущая версия. В «Параметрах» можно выключить автоматическую установку."
     }
   },
   {
@@ -108,7 +108,7 @@
     "name": "Что программа отправляет в интернет?",
     "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Проверку обновлений и анонимный счётчик запусков. Статистику о ПК — только с вашего согласия, её можно выключить в любой момент. Подробно — в PRIVACY.md."
+      "text": "Проверку обновлений и анонимный счётчик запусков. Статистику о ПК только с вашего согласия: об этом программа спросит отдельно, её можно выключить в любой момент. Подробно — в PRIVACY.md."
     }
   }
 ]
@@ -357,12 +357,12 @@ footer a:hover{color:var(--ink)}
     <div>
       <span class="eyebrow rv"><span class="dot"></span>Бесплатно · CS2 · Dota 2 · Windows 10 и 11</span>
       <h1 class="rv d1">Больше FPS.<br><span class="glow">Меньше фризов.</span></h1>
-      <p class="lead rv d2">Nolagi настраивает Windows и видеокарту <b>под ваш компьютер</b>, показывает FPS в любой игре и <b>помогает вернуть настройки из журнала</b>. Без драйверов и без отключения защиты Windows.</p>
+      <p class="lead rv d2">Nolagi настраивает Windows и видеокарту <b>под ваш компьютер</b>, показывает FPS в любой игре и <b>помогает вернуть настройки, если не понравится</b>. Без драйверов и без отключения защиты Windows.</p>
       <div class="cta rv d3">
         <a class="btn btn-p" id="dl" href="https://github.com/khamrabekoff/nolagi/releases/latest/download/Nolagi.exe">Скачать для Windows<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg></span></a>
         <a class="btn btn-g" href="https://github.com/khamrabekoff/nolagi">Открытый код<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>
       </div>
-      <div class="meta rv d4"><span id="ver">v2.3.0</span><span>Windows 10 / 11</span><span>менее 1 МБ</span><span>GPL-3.0</span></div>
+      <div class="meta rv d4"><span id="ver">v3.0.0</span><span>Windows 10 / 11</span><span>менее 1 МБ</span><span>GPL-3.0</span></div>
     </div>
 
     <div class="hud-wrap rv d2">
@@ -397,15 +397,15 @@ footer a:hover{color:var(--ink)}
     <div class="bento">
       <div class="b-1 rv"><div class="shell"><div class="core">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></div>
-        <h3>Около 100 настроек под ваш компьютер</h3>
-        <p>Windows, видеокарта, CS2 и Dota 2. Nolagi смотрит на процессор, видеокарту, память и монитор и помечает «рекомендуем». Перед применением виден весь список, лишнее можно снять.</p>
-        <img class="shot" src="img/2-nastroyki.png" width="1224" height="732" loading="lazy" alt="Вкладка «Настройки» в Nolagi">
+        <h3>Настройки под ваш компьютер</h3>
+        <p>Windows, видеокарта, CS2 и Dota 2. Nolagi смотрит на процессор, видеокарту, память и монитор и показывает только подходящее. У каждой настройки написано, на что она влияет: FPS, задержка, удобство или приватность.</p>
+        <img class="shot" src="img/2-nastroyki.png" width="1224" height="732" loading="lazy" alt="Раздел «Оптимизация» в Nolagi">
       </div></div></div>
 
       <div class="b-2 rv d1"><div class="shell"><div class="core">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></div>
         <h3>Как вернуть настройки</h3>
-        <p>Настройки из журнала можно вернуть по одной или вместе. Удаление файлов и программ необратимо. А если обновление Windows сбросит ваши настройки, Nolagi это заметит.</p>
+        <p>Всё, что меняла Nolagi, видно в «Истории» по дням. Настройки можно вернуть по одной или вместе, удалённые файлы и программы нельзя. А если обновление Windows сбросит ваши настройки, Nolagi это заметит.</p>
         <div class="timeline"><div><i></i>MSI для видеокарты · включено</div><div><i></i>Игровой режим · включено</div><div class="undo"><i></i>Настройки возвращены</div></div>
       </div></div></div>
 
@@ -433,7 +433,7 @@ footer a:hover{color:var(--ink)}
       <div class="b-6 rv d2"><div class="shell"><div class="core">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></div>
         <h3>Проверка ПК</h3>
-        <p>Одна планка памяти, выключенный Resizable BAR, монитор не на своей частоте, здоровье дисков. Фризы? Отчёт автору в одну кнопку.</p>
+        <p>Одна планка памяти, выключенный Resizable BAR, монитор не на своей частоте, здоровье дисков. Не помогло? Напишите автору прямо из программы.</p>
         <div class="chips"><span class="chip">XMP</span><span class="chip">ReBAR</span><span class="chip">280 Гц</span><span class="chip">SMART</span></div>
       </div></div></div>
       <div class="b-7 rv"><div class="shell"><div class="core"><div class="gm">
@@ -464,7 +464,7 @@ footer a:hover{color:var(--ink)}
         <div class="key"><kbd>Ctrl+F11</kbd><p><b>Запись замера</b> прямо в игре — график по секундам, долгие интервалы и сравнение с исходным результатом.</p></div>
       </div>
     </div>
-    <div class="rv d1"><div class="shell"><div class="core"><img src="img/5-razbor-matcha.png" width="1224" height="772" loading="lazy" alt="Вкладка «Разбор матча» в Nolagi: фризы и то, что с ними совпало"></div></div></div>
+    <div class="rv d1"><div class="shell"><div class="core"><img src="img/5-razbor-matcha.png" width="1224" height="732" loading="lazy" alt="«Разбор матча» в Nolagi: фризы и то, что с ними совпало"></div></div></div>
   </div>
 </section>
 
@@ -511,8 +511,8 @@ footer a:hover{color:var(--ink)}
     </div>
     <div class="steps">
       <div class="step rv"><div class="shell"><div class="core"><span class="n">01</span><h3>Скачайте Nolagi.exe</h3><p>С официальной страницы проекта на GitHub — кнопка вверху.</p></div></div></div>
-      <div class="step rv d1"><div class="shell"><div class="core"><span class="n">02</span><h3>«Подробнее» → «Выполнить»</h3><p>Синее окно «Windows защитила ваш компьютер» бывает у всех бесплатных программ без платной подписи.</p></div></div></div>
-      <div class="step rv d2"><div class="shell"><div class="core"><span class="n">03</span><h3>Замер → настройки → замер</h3><p>На главной — рекомендации для вашего ПК. Посмотрите список, примените и сравните FPS до и после.</p></div></div></div>
+      <div class="step rv d1"><div class="shell"><div class="core"><span class="n">02</span><h3>Проверьте файл</h3><p>Сверьте SHA-256 с описанием выпуска: команда PowerShell <code>Get-FileHash .\Nolagi.exe</code>. Не совпало или есть сомнения? Не запускайте.</p></div></div></div>
+      <div class="step rv d2"><div class="shell"><div class="core"><span class="n">03</span><h3>Замер → настройки → замер</h3><p>Главная сразу покажет, что мешает игре. Посмотрите список настроек, примените и сравните FPS до и после.</p></div></div></div>
     </div>
   </div>
 </section>
@@ -522,14 +522,14 @@ footer a:hover{color:var(--ink)}
     <div class="sec-head rv"><span class="eyebrow">Вопросы</span><h2>Коротко о главном</h2></div>
     <div class="rv">
       <details><summary>Что с FACEIT и VAC?<span class="pm"></span></summary><p>Nolagi не внедряется в процесс игры и не отключает защиту Windows. Допуск к игре определяют её разработчики и авторы античита. Гарантировать их решение нельзя.</p></details>
-      <details><summary>Какие изменения можно вернуть?<span class="pm"></span></summary><p>Во вкладке «Откат» можно вернуть одну настройку, всё одно применение или все записи журнала. Если значение потом изменили вы или другая программа, Nolagi покажет разницу и оставит его. Очистка файлов и удаление приложений необратимы. Проверьте пути, размер и список драйверов перед удалением. Файлы моложе суток в Temp остаются.</p></details>
+      <details><summary>Какие изменения можно вернуть?<span class="pm"></span></summary><p>В «Истории» можно вернуть одну настройку, одно применение или всё сразу. Если значение потом изменили вы или другая программа, Nolagi покажет разницу и оставит его. Очистка файлов и удаление приложений необратимы. Проверьте пути, размер и список драйверов перед удалением. Файлы моложе суток в Temp остаются.</p></details>
       <details><summary>Сколько FPS прибавит?<span class="pm"></span></summary><p>Универсальной прибавки нет. Сравните одну и ту же сцену до и после изменения. Если результаты сильно расходятся, Nolagi предложит повторить замер.</p></details>
       <details><summary>Как узнать, откуда фризы?<span class="pm"></span></summary><p>Включите «Разбор матча» и сыграйте как обычно. После выхода из игры Nolagi покажет, сколько было фризов и что происходило в эти моменты: какая программа занимала процессор, перегревалась ли видеокарта, хватало ли памяти и где терялась связь. Это подсказка по совпадению времени, а не доказательство. Отчёты остаются на вашем ПК.</p></details>
       <details><summary>Что делает игровой режим?<span class="pm"></span></summary><p>Для CS2, Dota 2, Valorant, Fortnite и добавленных игр можно задать отдельные правила. Nolagi может понизить приоритет фоновых программ или попросить их закрыться. После игры программа возвращает приоритеты и запускает закрытые приложения. Автозапуск и уведомления об обновлениях включаются отдельно.</p></details>
-      <details><summary>Как Nolagi обновляется?<span class="pm"></span></summary><p>Перед заменой файла программа сверяет подпись автора и повторно проверяет доступность выпуска. До успешного запуска и проверки ПК сохраняется предыдущая версия. В параметрах можно выключить автоматическую установку.</p></details>
+      <details><summary>Как Nolagi обновляется?<span class="pm"></span></summary><p>Перед заменой файла программа сверяет подпись автора и повторно проверяет доступность выпуска. До успешного запуска и проверки ПК сохраняется предыдущая версия. В «Параметрах» можно выключить автоматическую установку.</p></details>
       <details><summary>Почему Windows пишет «Windows защитила ваш компьютер»?<span class="pm"></span></summary><p>У программы нет платного сертификата Windows, поэтому SmartScreen предупреждает о новом файле. Скачивайте Nolagi только со страницы проекта на GitHub: в описании выпуска есть контрольная сумма SHA-256, по ней можно проверить файл. Если есть сомнения, не запускайте его.</p></details>
       <details><summary>Антивирус ругается — это вирус?<span class="pm"></span></summary><p>При блокировке остановитесь. Сверьте SHA-256 файла с описанием выпуска на GitHub. Совпадение подтверждает идентичность файла, но само по себе не гарантирует безопасность. Не отключайте защиту и сообщите автору.</p></details>
-      <details><summary>Что программа отправляет в интернет?<span class="pm"></span></summary><p>Проверку обновлений и анонимный счётчик запусков. Статистику о ПК — только с вашего согласия, её можно выключить в любой момент. Подробно — в <a href="https://github.com/khamrabekoff/nolagi/blob/main/PRIVACY.md">PRIVACY.md</a>.</p></details>
+      <details><summary>Что программа отправляет в интернет?<span class="pm"></span></summary><p>Проверку обновлений и анонимный счётчик запусков. Статистику о ПК только с вашего согласия: об этом программа спросит отдельно, её можно выключить в любой момент. Подробно — в <a href="https://github.com/khamrabekoff/nolagi/blob/main/PRIVACY.md">PRIVACY.md</a>.</p></details>
     </div>
   </div>
 </section>
@@ -538,7 +538,7 @@ footer a:hover{color:var(--ink)}
   <div class="wrap rv">
     <span class="eyebrow"><span class="dot"></span>Бесплатно навсегда</span>
     <h2>Проверьте на своём ПК</h2>
-    <p class="sub">Без регистрации и рекламы. Не понравится — верните настройки во вкладке «Откат».</p>
+    <p class="sub">Без регистрации и рекламы. Не понравится — верните настройки в «Истории».</p>
     <div class="cta">
       <a class="btn btn-p" href="https://github.com/khamrabekoff/nolagi/releases/latest/download/Nolagi.exe">Скачать Nolagi<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg></span></a>
       <a class="btn btn-g" href="https://github.com/khamrabekoff/nolagi">GitHub<span class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></a>

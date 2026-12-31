@@ -164,11 +164,17 @@ try {
     if ($errorText.Text -ne $detail -or $errorText.DesiredSize.Height -lt 28 -or $overlay.Bar.Visibility -ne 'Collapsed') { throw 'Truncated error' }
     Invoke-PreviewMethod CloseOverlay
     $items=$window.GetType().GetField('items',$flags).GetValue($window)
-    if(!$items[1].Check.IsEnabled -or !$items[1].Undoable){throw 'Undo not accessible'}
-    foreach($key in @('Рекомендации','Частично','Можно откатить')){
-      $window.GetType().GetField('curSection',$flags).SetValue($window,$key)
-      Invoke-PreviewMethod ApplyFilter
-      if(@($items | Where-Object {$_.Row.Visibility -eq 'Visible'}).Count -ne 1){throw "Filter: $key"}
+    # то, что можно вернуть, видно всегда, даже если настройка этому ПК уже не подходит
+    function Get-Names($el) {
+        if ($el -is [Windows.DependencyObject]) { [Windows.Automation.AutomationProperties]::GetName($el) }
+        if ($el -is [Windows.DependencyObject]) { foreach ($c in [Windows.LogicalTreeHelper]::GetChildren($el)) { Get-Names $c } }
+    }
+    $window.GetType().GetField('optAll',$flags).SetValue($window,$true)
+    foreach ($case in @(@('',@('Подробнее: A','Подробнее: B','Вернуть: B')), @('Частично',@('Подробнее: A')))) {
+      $window.GetType().GetField('optFilter',$flags).SetValue($window,$case[0])
+      Invoke-PreviewMethod ShowSettings
+      $names = @(Get-Names $window.GetType().GetField('optList',$flags).GetValue($window) | Where-Object { $_ -like 'Подробнее:*' -or $_ -like 'Вернуть:*' } | Sort-Object)
+      if (($names -join '|') -ne (($case[1] | Sort-Object) -join '|')) { throw "Filter $($case[0]): $($names -join '|')" }
     }
     $run=[Pckit.FpsRun]::new()
     $run.Game='test';$run.Avg=120;$run.Low1=80;$run.At=Get-Date;$run.Frames=6000;$run.Seconds=60;$run.Source='DXGI'

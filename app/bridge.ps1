@@ -92,10 +92,12 @@ try {
             $i++
             if ($Progress -and ($i % 5 -eq 1)) { Out-Msg @{ t = 'progress'; i = $i; n = $n; text = [string]$a.title } }
             if ($a.myth) { continue }
+            # больше не предлагаем: видна только тем, кто её включил, — чтобы могли вернуть
+            if ($a.retired -and $Cmd -ne 'undo' -and -not $undoable[[string]$a.id]) { continue }
             $st = Test-PckitActionState -Action $a
             if ($st.Status -eq 'unsupported') {
                 if ($Cmd -ne 'undo' -and -not $undoable[[string]$a.id]) { continue }
-                $st = [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Detail = 'только откат после смены версии Windows' }) }
+                $st = [pscustomobject]@{ Status = 'notfit'; Checks = @([pscustomobject]@{ Detail = 'после смены версии Windows можно только вернуть' }) }
             }
             $manual = $null
             if ($st.Status -in 'notApplied', 'partial') { $manual = Get-PckitActionManual -Action $a }
@@ -112,6 +114,11 @@ try {
                     what        = (Expand-PckitActionText -Action $a -Text ([string]$a.what))
                     effect      = [string]$a.effect
                     level       = [string]$a.effectLevel
+                    impact      = [string]$a.impact
+                    benefit     = [string]$a.benefit
+                    restart     = [string]$a.restart
+                    source      = [string]$a.source
+                    retired     = [bool]$a.retired
                     risk        = [string]$a.risk
                     danger      = [bool]$a.danger
                     note        = [string]$a.note
@@ -260,7 +267,7 @@ try {
             $sel = @(Get-PckitActions -Directory $dataDir | Where-Object { $want -contains $_.id })
             if (-not $sel.Count) { throw 'Нет выбранных настроек для применения.' }
             Out-Msg @{ t = 'progress'; i = 0; n = $sel.Count + 1; text = 'Точка восстановления Windows' }
-            if ($NoRestorePoint) { $rp = [pscustomobject]@{ Status = 'skipped'; Message = 'Применено без точки восстановления Windows. Прежние значения записаны в журнал Nolagi' } }
+            if ($NoRestorePoint) { $rp = [pscustomobject]@{ Status = 'skipped'; Message = 'Применено без точки восстановления Windows. Прежние значения сохранены' } }
             else {
                 try { $rp = New-PckitRestorePoint -Run } catch { $rp = [pscustomobject]@{ Status = 'failed'; Message = $_.Exception.Message } }
                 if ($rp.Status -notin 'created', 'exists') {
@@ -276,9 +283,9 @@ try {
         }
         'resume' {
             $p = (Read-PckitJournal).pending
-            if (-not $p) { throw 'Прерванной операции больше нет. Обновите журнал.' }
+            if (-not $p) { throw 'Прерванной операции больше нет. Откройте «Историю» снова.' }
             $asked = @(Get-IdList)
-            if ($asked.Count -and $asked[0] -ne [string]$p.id) { throw 'Прервана другая операция. Обновите журнал.' }
+            if ($asked.Count -and $asked[0] -ne [string]$p.id) { throw 'Прервана другая операция. Откройте «Историю» снова.' }
             if ($p.kind -eq 'undo') {
                 if ($p.confirmLegacy) { $script:PckitConfirmLegacy = $true }
                 Invoke-UndoOperation ([string]$p.target) @($p.ids) ([bool]$p.force)

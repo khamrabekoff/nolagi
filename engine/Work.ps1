@@ -154,7 +154,7 @@ function Get-PckitWorkReports {
 
     $wo = Join-Path $env:SystemDrive 'Windows.old'
     if (Test-Path -LiteralPath $wo) {
-        [void]$rows.Add([pscustomobject]@{ Title = 'Предыдущая Windows (Windows.old)'; Path = 'ms-settings:storagepolicies'; SizeMb = -1; What = 'Обычно 10–25 ГБ. Удаляется в Параметры → Система → Память → Временные файлы. После удаления откатиться на прошлую Windows нельзя.' })
+        [void]$rows.Add([pscustomobject]@{ Title = 'Предыдущая Windows (Windows.old)'; Path = 'ms-settings:storagepolicies'; SizeMb = -1; What = 'Обычно 10–25 ГБ. Удаляется в Параметры → Система → Память → Временные файлы. После удаления вернуться на прошлую Windows нельзя.' })
     }
     return @($rows | Sort-Object SizeMb -Descending)
 }

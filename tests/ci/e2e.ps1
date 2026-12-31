@@ -50,7 +50,7 @@ $unavailable = Join-Path $env:TEMP ('blocked-' + [guid]::NewGuid().ToString('N')
 try {
     $env:ProgramData = $unavailable
     $blocked = Invoke-Bridge 'apply' @($pick[0].id)
-    Check 'журнал недоступен — работу не начинали' ($blocked.Error.msg -match 'журнал' -and -not $blocked.Items.Count -and $blocked.Error.code -ne 'restorepoint') $blocked.Error.msg
+    Check 'журнал недоступен — работу не начинали' ($blocked.Error.msg -match 'истори|журнал' -and -not $blocked.Items.Count -and $blocked.Error.code -ne 'restorepoint') $blocked.Error.msg
     Check 'нет запасного журнала в пакете' (-not (Test-Path -LiteralPath (Join-Path $payload 'state')))
 } finally { $env:ProgramData = $real }
 $first = Invoke-Bridge 'apply' @($pick[0].id)

@@ -217,7 +217,7 @@ function Set-PckitDns {
         }
     }
     foreach ($entry in $entries) {
-        if ((Get-PckitDnsCommandState $entry) -ne $entry.previous) { throw 'DNS изменился. Обновите список и проверьте журнал.' }
+        if ((Get-PckitDnsCommandState $entry) -ne $entry.previous) { throw 'DNS изменился. Обновите список и проверьте «Историю».' }
         Add-PckitJournalEntry -Journal $Journal -Kind commands -Entry $entry
         if ($entry.dnsIp) {
             Set-DnsClientDohServerAddress -ServerAddress $entry.dnsIp -AutoUpgrade $true -AllowFallbackToUdp $true -ErrorAction Stop | Out-Null
@@ -228,7 +228,7 @@ function Set-PckitDns {
         }
         $entry.verified = (Get-PckitDnsCommandState $entry) -eq $entry.expected
         [void](Save-PckitJournal -Journal $Journal)
-        if (!$entry.verified) { throw 'Windows не подтвердила изменение DNS. Проверьте журнал.' }
+        if (!$entry.verified) { throw 'Windows не подтвердила изменение DNS. Проверьте «Историю».' }
         [pscustomobject]@{ Alias=$entry.note; Ok=$true; Message='Проверено' }
     }
     if (!$entries.Count) { [pscustomobject]@{ Alias=$a.Alias; Ok=$true; Message='Уже настроено' } }

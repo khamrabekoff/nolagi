@@ -808,6 +808,8 @@ function Invoke-PckitAction {
     $gate = $null
     if ($Action.myth) {
         $gate = 'информационная карточка: применить нельзя'
+    } elseif ($Action.retired) {
+        $gate = 'больше не предлагается: пользы в играх не подтвердилось. Вернуть прежнее значение можно в «Истории»'
     } elseif (-not (Test-PckitActionSupported -Action $Action)) {
         $gate = 'не для этой версии Windows'
     } else {

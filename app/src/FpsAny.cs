@@ -380,7 +380,7 @@ namespace Pckit
             }
 
             // оверлей
-            var ov = new CheckBox { Style = St("Chk"), IsChecked = cfg.OverlayOn };
+            var ov = Named(new CheckBox { Style = St("Chk"), IsChecked = cfg.OverlayOn }, "Показывать FPS поверх игры");
             ov.Content = new TextBlock { Text = "Показывать FPS поверх игры   (Ctrl+F12)", Margin = new Thickness(8, 0, 0, 0) };
             ov.Click += (s, e) => SetOverlay(ov.IsChecked == true);
             c.Children.Add(ov);
@@ -408,7 +408,7 @@ namespace Pckit
             var scene = new TextBox { Style = St("Search"), MaxLength = 48, Text = sceneLabel, IsEnabled = !recOn,
                 Width = 300, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0) };
             scene.TextChanged += (sender, args) => sceneLabel = scene.Text;
-            c.Children.Add(scene);
+            c.Children.Add(Named(scene, "Название сцены или маршрута"));
             anyRecBtn = Btn(recOn ? "Остановить запись" : "Начать запись   (Ctrl+F11)", recOn ? "Danger" : "Primary");
             anyRecBtn.HorizontalAlignment = HorizontalAlignment.Left;
             anyRecBtn.Margin = new Thickness(0, 10, 0, 0);
@@ -470,16 +470,11 @@ namespace Pckit
                 var candidates = items.Where(i => added.Contains(i.Id) && i.Undoable && i.Applied).ToList();
                 if (candidates.Count > 0)
                 {
-                    var review = Btn("Проверить для отката · " + candidates.Count, "Link");
+                    var review = Btn("Вернуть недавние настройки · " + candidates.Count, "Link");
                     review.HorizontalAlignment = HorizontalAlignment.Left;
                     review.Click += async (sender, args) =>
                     {
-                        navSet.IsChecked = true;
-                        curSection = UndoFilter;
-                        search.Text = "";
-                        ApplyFilter();
-                        var chosen = ReviewChanges(candidates, true);
-                        if (chosen != null) await RunWithOverlay("Откатываю настройки", "undo", chosen.Select(i => i.Id).ToList());
+                        await ReturnSelected(candidates.Select(i => i.Id).ToList());
                     };
                     c.Children.Add(review);
                 }
@@ -530,7 +525,7 @@ namespace Pckit
             };
             var g = new StackPanel();
             g.Children.Add(canvas);
-            g.Children.Add(new TextBlock { Text = "FPS по секундам, пунктир — средний", FontSize = 11.5, Foreground = Res("Mut") });
+            g.Children.Add(new TextBlock { Text = "FPS по секундам, пунктир — средний", FontSize = 13, Foreground = Res("Mut") });
             return g;
         }
 
