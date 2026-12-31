@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "3.0.0";
+        public const string Version = "3.1.0";
 
         /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
         public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -79,7 +79,7 @@ namespace Pckit
             if (Install.EnsureInstalled(args)) return;   // copied to Program Files and started from there
 
             // одна копия: вторая (ярлык, пока Nolagi в трее) просто показывает окно первой
-            bool tray = args.Contains("/tray"), first;
+            bool tray = args.Contains("/tray"), recovery = args.Contains("/recovery"), first;
             string mutexName = "Local\\Nolagi.App" + (Dev ? ".dev" : "");
             var single = new System.Threading.Mutex(true, mutexName, out first);
             if (!first && !tray && Install.IsNewerDownload)
@@ -99,6 +99,12 @@ namespace Pckit
             {
                 // нас запустила прежняя версия после обновления: ждём, пока она закроется
                 try { first = single.WaitOne(20000); } catch (System.Threading.AbandonedMutexException) { first = true; }
+            }
+            if (!first && recovery)
+            {
+                try { System.Threading.EventWaitHandle.OpenExisting(Pckit.MainWindow.ExitEventName).Set(); } catch { }
+                try { first = single.WaitOne(20000); } catch (System.Threading.AbandonedMutexException) { first = true; }
+                if (!first) { MessageBox.Show("Nolagi ещё работает. Закройте её и откройте восстановление снова.", "Nolagi", MessageBoxButton.OK, MessageBoxImage.Information); return; }
             }
             if (!first)
             {
@@ -120,9 +126,19 @@ namespace Pckit
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("fatal", Convert.ToString(e.ExceptionObject));
             TaskScheduler.UnobservedTaskException += (s, e) => { Log.Write("task", e.Exception.ToString()); e.SetObserved(); };
+            // при входе в Windows окном не пугаем и работаем как обычно: иначе сломанная версия никогда не скачала бы исправление
+            bool failed = !recovery && Recovery.Begin() && !tray;
+            if (failed || recovery)
+            {
+                try { app.Resources = Theme(Settings.SystemDark); } catch { }   // окно восстановления обойдётся и без темы
+                app.Run(new RecoveryWindow(failed));
+                GC.KeepAlive(single);
+                return;
+            }
             Updater.BeginStartup();
             app.Resources = Theme(Settings.Load().Dark);
             app.Run(new MainWindow(tray));
+            Recovery.Exited();
             Updater.ClosedEarly();
             GC.KeepAlive(single);
         }
@@ -254,6 +270,7 @@ namespace Pckit
                 }
                 catch (Exception ex) { problem = ex.Message; }
                 Telemetry.Error("scan", problem);
+                Telemetry.Send("start", null, new Dictionary<string, object> { { "ok", false }, { "reason", Telemetry.ScanReason(problem) } });
                 Updater.ScanFailed = true;
                 // Even a broken scanner must leave a way to receive its fix.
                 if (initialSearch != null) await Task.WhenAny(initialSearch, Task.Delay(10000));
@@ -265,6 +282,7 @@ namespace Pckit
                     if (reallyExit) return;
                 }
                 if (!neverShown && Ask("Не удалось проверить компьютер", problem + "\n\nПроверьте источник файла и повторите. Подробности в журнале " + Log.FilePath, "Повторить", "Закрыть Nolagi")) continue;
+                Recovery.Broken = true;
                 reallyExit = true;   // настоящий выход, не в трей
                 Close();
                 return;
@@ -290,12 +308,13 @@ namespace Pckit
             InitFpsAny();
             InitGameMode();
             InitMatch();
+            Recovery.Done();   // окно собрано, проверка прошла
             if (IsLoaded && res.ContainsKey("undoCount")) Updater.ConfirmStartup();
             if (availableUpdate != null && bannerHost.Children.Count == 0) ShowUpdateBanner(availableUpdate);
             StartGuard(AnnounceUpdate());   // два уведомления подряд не показываем: сбившиеся настройки видны на главной
             if (navPc.IsChecked == true && (drifted.Count > 0 || cfg.NewsFrom != null)) ShowMyPc();
             if (!neverShown) StartHomeCheck();
-            Telemetry.Send("start", null);
+            Telemetry.Send("start", null, new Dictionary<string, object> { { "ok", true }, { "shown", items.Count(CanSelectRecommendation) } });
             if (initialSearch != null) await initialSearch;
             if (!reallyExit && stagedUpdate != null) InstallIfIdle();
         }
@@ -427,10 +446,17 @@ namespace Pckit
         void BeginUpdateSearch()
         {
             if (App.Dev || initialSearch != null) return;
-            initialSearch = CheckUpdates();
-            updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
-            updateTimer.Tick += async (sender, args) => await CheckUpdates();
+            initialSearch = FirstSearch();
+            updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) + Telemetry.Spread(3600) };
+            updateTimer.Tick += async (sender, args) => { updateTimer.Interval = TimeSpan.FromHours(6) + Telemetry.Spread(3600); await CheckUpdates(); };
             updateTimer.Start();
+        }
+
+        /// При входе в Windows программа стартует у всех в одно и то же время суток: там первый запрос откладываем до двух минут.
+        async Task<bool> FirstSearch()
+        {
+            if (startHidden) await Task.Delay(Telemetry.Spread(120));
+            return !reallyExit && await CheckUpdates();
         }
 
         DispatcherTimer updateTimer;
@@ -545,6 +571,21 @@ namespace Pckit
             Application.Current.Shutdown();
         }
 
+        /// Объявление — обычный текст. Нажимаются только ссылки на nolagiapp.com и репозиторий проекта, остальное остаётся буквами.
+        static TextBlock PlainNews(string text)
+        {
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            foreach (var part in Links.Split(text))
+            {
+                string url = part.Key;
+                if (!part.Value) { t.Inlines.Add(new System.Windows.Documents.Run(url)); continue; }
+                var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(url)) { Foreground = Res("Acc") };
+                link.Click += (s, e) => Links.Open(url);
+                t.Inlines.Add(link);
+            }
+            return t;
+        }
+
         UIElement NewsCards()
         {
             var sp = new StackPanel();
@@ -558,7 +599,7 @@ namespace Pckit
                 var ic = Glyph(warn ? "" : "", 18, warn ? "Warn" : "Acc"); ic.Margin = new Thickness(0, 0, 12, 0); ic.VerticalAlignment = VerticalAlignment.Top;
                 var tx = new StackPanel();
                 tx.Children.Add(new TextBlock { Text = "Сообщение от автора", FontSize = 13, Foreground = Res(warn ? "Warn" : "Acc"), FontWeight = FontWeights.SemiBold });
-                tx.Children.Add(new TextBlock { Text = J.S(a, "text"), TextWrapping = TextWrapping.Wrap });
+                tx.Children.Add(PlainNews(J.S(a, "text")));
                 var close = new Button { Content = "Понятно", Style = St("Link"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0) };
                 var item = a;
                 Grid.SetColumn(tx, 1); Grid.SetColumn(close, 2);
@@ -587,16 +628,15 @@ namespace Pckit
             return l;
         }
 
-        /// Collects the report under the overlay and sends it. Item1 = report number (0 = failed), Item3 = error text.
-        async Task<Tuple<int, Dictionary<string, object>, string>> CollectAndSendDiag(Overlay ov, string note)
+        /// Собирает отчёт под плашкой ожидания. Ничего не отправляет.
+        async Task<Tuple<Dictionary<string, object>, string>> CollectDiag(Overlay ov)
         {
-            Dictionary<string, object> rep = null;
-            try { rep = J.O(await RunTool("", "diag", null, null, ov), "report"); }
-            catch (Exception ex) { return Tuple.Create(0, rep, "Не удалось собрать отчёт: " + ex.Message); }
-            if (rep == null) return Tuple.Create(0, rep, "Не удалось собрать отчёт.");
-            ov.Step.Text = "Отправляем отчёт автору…"; ov.Counter.Text = "";
-            try { return Tuple.Create(await Telemetry.Diag(note, rep), rep, (string)null); }
-            catch { return Tuple.Create(0, rep, "Не получилось отправить — проверьте интернет и попробуйте ещё раз."); }
+            try
+            {
+                var rep = J.O(await RunTool("", "diag", null, null, ov), "report");
+                return Tuple.Create(rep, rep == null ? "Не удалось собрать отчёт." : "");
+            }
+            catch (Exception ex) { return Tuple.Create((Dictionary<string, object>)null, "Не удалось собрать отчёт. " + ex.Message); }
         }
 
         /// What the user can do right away, from their own report (the author sees the full one).
@@ -621,7 +661,8 @@ namespace Pckit
 
         void ShowFeedback()
         {
-            var sp = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
+            var sp = new StackPanel { MaxWidth = PageWidth };
+            var waiting = OutboxCard(); if (waiting != null) sp.Children.Add(waiting);
             var box = new TextBox { Style = St("Search"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 160, MaxLength = 4000, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var hint = new TextBlock { Text = "Что понравилось, что сломалось, чего не хватает", Foreground = Res("Mut"), IsHitTestVisible = false, Margin = new Thickness(12, 8, 0, 0), VerticalAlignment = VerticalAlignment.Top };
             box.TextChanged += (s, e) => hint.Visibility = box.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -635,52 +676,41 @@ namespace Pckit
             Named(attach, "Приложить отчёт о компьютере");
             attach.Content = new TextBlock { Text = "Приложить отчёт о компьютере: пригодится, если есть фризы, вылеты или что-то не вернулось. Около минуты.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 0, 0), FontSize = 13, MaxWidth = 540 };
             attach.ToolTip = DiagWhat;
-            var send = Btn("Отправить", "Primary"); send.HorizontalAlignment = HorizontalAlignment.Left; send.Margin = new Thickness(0, 12, 0, 0);
+            var send = Btn("Посмотреть и отправить", "Primary"); send.HorizontalAlignment = HorizontalAlignment.Left; send.Margin = new Thickness(0, 12, 0, 0);
             send.Click += async (s, e) =>
             {
-                string text = (box.Text ?? "").Trim();
-                if (text.Length < 3) { status.Text = "Напишите хотя бы пару слов."; status.Foreground = Res("Bad"); return; }
-                send.IsEnabled = false; status.Foreground = Res("Mut"); status.Text = "Отправляем…";
+                var draft = new ReportDraft { Text = (box.Text ?? "").Trim(), Nick = cfg.Nick ?? "" };
+                if (draft.Text.Length < 3) { status.Text = "Напишите хотя бы пару слов."; status.Foreground = Res("Bad"); return; }
+                send.IsEnabled = false; status.Foreground = Res("Mut"); status.Text = "";
+                string advice = "";
                 if (attach.IsChecked == true)
                 {
-                    // отчёт идёт первым, сообщение ссылается на его номер
-                    var ov = ShowOverlay("Отправляем сообщение с отчётом");
+                    var ov = ShowOverlay("Собираем отчёт о компьютере");
                     ov.Step.Text = "Собираем данные…"; ov.Counter.Text = "";
-                    var r = await CollectAndSendDiag(ov, text);
-                    if (r.Item1 > 0)
-                    {
-                        try { await Telemetry.Feedback(text, r.Item1); } catch { }
-                        box.Text = ""; attach.IsChecked = false;
-                        status.Foreground = Res("Ok"); status.Text = "✓ Отправлено вместе с отчётом №" + r.Item1 + ". Спасибо!";
-                        ov.Done("Отправлено, отчёт №" + r.Item1, new List<Tuple<bool, string, string>>(), DiagAdvice(r.Item2));
-                    }
-                    else
-                    {
-                        status.Foreground = Res("Bad"); status.Text = r.Item3;
-                        ov.Done("Не отправлено", new List<Tuple<bool, string, string>> { Tuple.Create(false, r.Item3, "") }, "Можно снять галочку «Приложить отчёт» и отправить только сообщение.");
-                    }
-                    send.IsEnabled = true;
-                    return;
+                    var r = await CollectDiag(ov);
+                    ov.Finished = true; CloseOverlay();
+                    if (r.Item1 == null && !Ask("Отчёт не собрался", r.Item2 + "\n\nНа компьютере ничего не изменилось. Отправить письмо без отчёта?", "Отправить без отчёта")) { send.IsEnabled = true; return; }
+                    draft.Report = r.Item1; advice = DiagAdvice(r.Item1);
                 }
-                try
-                {
-                    await Telemetry.Feedback(text);
-                    box.Text = ""; status.Foreground = Res("Ok"); status.Text = "✓ Отправлено. Спасибо! Автор прочитает сообщение.";
-                }
-                catch { status.Foreground = Res("Bad"); status.Text = "Не получилось отправить — проверьте интернет и попробуйте ещё раз."; }
+                if (!PreviewReport(draft)) { status.Text = "Ничего не отправлено."; send.IsEnabled = true; return; }
+                status.Text = "Отправляем…";
+                var sent = await SendDraft(draft);
                 send.IsEnabled = true;
+                if (sent.Item1) { box.Text = ""; attach.IsChecked = false; }
+                status.Foreground = Res(sent.Item1 ? "Ok" : "Bad"); status.Text = sent.Item2;
+                if (advice.Length > 0) Tell("Что можно сделать уже сейчас", advice);
             };
             c.Children.Add(attach);
             c.Children.Add(send);
             c.Children.Add(status);
             sp.Children.Add(Card(c));
-            sp.Children.Add(new TextBlock { Text = "Вместе с сообщением отправляются ваш ник (" + (string.IsNullOrEmpty(cfg.Nick) ? "без ника" : cfg.Nick) + ") и версия программы.", FontSize = 13, Foreground = Res("Mut"), Margin = new Thickness(4, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = "Перед отправкой покажем весь текст. Постоянный номер установки не передаётся.", FontSize = 13, Foreground = Res("Mut"), Margin = new Thickness(4, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
 
             var stats = Btn("Ник и статистика в «Параметрах»", "Link");
             stats.HorizontalAlignment = HorizontalAlignment.Left; stats.Margin = new Thickness(4, 12, 0, 0);
             stats.Click += (s, e) => navPrefs.IsChecked = true;
             sp.Children.Add(stats);
-            SetPage(PageFrame("Написать автору", "Сообщение придёт автору Nolagi.", sp));
+            SetPage(PageFrame("Написать автору", null, Scroll(sp)));
         }
 
         static string Clean(string s)
@@ -872,7 +902,8 @@ namespace Pckit
             {
                 note = RestartNote(outcomes.Where(o => o.Value).Select(o => o.Key).ToList());
                 MarkUseful();
-                next.Add(new KeyValuePair<string, Action>("Проверить в игре", CheckInGame));
+                string what = done == 1 ? lines.First(l => l.Item1).Item2 : Plural(done, "настройка", "настройки", "настроек") + " Nolagi";
+                next.Add(new KeyValuePair<string, Action>("Проверить в игре", () => { StartLoop(what, "", operation); navMatch.IsChecked = true; }));
                 if (operation.Length > 0) next.Add(new KeyValuePair<string, Action>("Вернуть", () => { var _ = ReturnOperation(operation); }));
             }
             var changed = new HashSet<string>(outcomes.Where(o => o.Value).Select(o => o.Key));

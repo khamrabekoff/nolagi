@@ -59,6 +59,31 @@ namespace Pckit
                 && (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase));
         }
 
+        /// Ссылка из объявления: только сайт Nolagi и репозиторий проекта, только https.
+        public static bool Trusted(string uri)
+        {
+            Uri u;
+            if (!Allowed(uri) || !Uri.TryCreate(uri, UriKind.Absolute, out u) || u.Scheme != "https" || !u.IsDefaultPort || u.UserInfo.Length > 0) return false;
+            if (u.Host == "nolagiapp.com" || u.Host == "www.nolagiapp.com") return true;
+            return u.Host == "github.com" && (u.AbsolutePath == "/khamrabekoff/nolagi" || u.AbsolutePath.StartsWith("/khamrabekoff/nolagi/", StringComparison.Ordinal));
+        }
+
+        /// Делит текст на куски: true — разрешённая ссылка.
+        public static System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, bool>> Split(string text)
+        {
+            var parts = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, bool>>();
+            text = text ?? ""; int from = 0;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"https://[^\s<>""«»]+"))
+            {
+                string url = m.Value.TrimEnd('.', ',', ')', '!', '?', ':', ';');
+                if (!Trusted(url)) continue;
+                if (m.Index > from) parts.Add(new System.Collections.Generic.KeyValuePair<string, bool>(text.Substring(from, m.Index - from), false));
+                parts.Add(new System.Collections.Generic.KeyValuePair<string, bool>(url, true)); from = m.Index + url.Length;
+            }
+            if (from < text.Length) parts.Add(new System.Collections.Generic.KeyValuePair<string, bool>(text.Substring(from), false));
+            return parts;
+        }
+
         public static void Open(string uri)
         {
             if (!Allowed(uri)) return;

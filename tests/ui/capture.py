@@ -29,7 +29,8 @@ def fixture(catalog):
     step = lambda st: dict(title="Режим питания", status=st, before="сбалансированный", after="максимальный", current="максимальный" if st == "ok" else "экономия")
     ops = [dict(id="a1", at="2026-12-31T10:40:00", legacy=False, actions=[dict(id="gamemode.on", title="Игровой режим Windows", steps=[step("ok")]), dict(id="search.web.off", title="Поиск без интернета", steps=[step("ok")])]),
            dict(id="a2", at="2026-12-26T20:05:00", legacy=False, actions=[dict(id="power.plan", title="Электропитание для производительности", steps=[step("conflict")])])]
-    return dict(match=match(), actions=rows, myths=[a for a in catalog if a.get("myth")],
+    report = dict(hw=dict(cpu="Ryzen 5 5600", gpu="RTX 3060"), hints=["Мало места на системном диске: 9 ГБ"], system=dict(ramFreeGb=6.1, startupOn=2, startup=["Steam", "Discord"], topMemory=["chrome 900 МБ"]))
+    return dict(match=match(), report=report, actions=rows, myths=[a for a in catalog if a.get("myth")],
         hw=dict(cpu="AMD Ryzen 5 5600 6-Core Processor", gpu="NVIDIA GeForce RTX 3060", driver="591.01", ramGb=16, ramType="DDR4", ramMhz=2666, ssd=True, hz=60, wired=True, os="Windows 11 Pro", build="26200", cs2=True, dota=True),
         health=dict(items=[f("bad","Монитор работает на 60 Гц, хотя умеет 165","Картинка обновляется реже, чем может.","Включите 165 Гц в настройках экрана.","ms-settings:display-advanced"),
             f("warn","На диске C: осталось 9 ГБ","Свободно 9 ГБ из 476.","Удалите временные файлы.","pckit:clean"), f("unknown","Состояние диска","Windows не сообщила данные. Это не значит, что диск неисправен."),
@@ -83,6 +84,7 @@ with tempfile.TemporaryDirectory(dir=work) as d:
     patch("src/Prefs.cs","return Autostart.On;", "return false;")
     for file in ("src/App.cs","src/Optimize.cs"): patch(file,"SystemParameters.HighContrast","(Environment.GetCommandLineArgs()[2] == \"contrast\")")
     patch("src/MatchEngine.cs","Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.DataName, \"matches.json\")","Path.GetFullPath(\"matches-\" + System.Diagnostics.Process.GetCurrentProcess().Id + \".json\")")
+    patch("src/Report.cs",'Path.Combine(Log.Folder, "outbox.json")','Path.GetFullPath("outbox-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".json")')
     shutil.copy2(here/"Capture.cs",folder/"app/src/Capture.cs")
     (folder/"fixture.json").write_text(json.dumps(fixture(json.loads((folder/"data/actions.json").read_text(encoding="utf-8-sig")))), encoding="utf-8")
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File","app/build.ps1","-Dev"],cwd=folder,check=True)

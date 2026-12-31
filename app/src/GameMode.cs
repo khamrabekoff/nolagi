@@ -42,7 +42,7 @@ namespace Pckit
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 Left = -32000; Top = -32000;
             }
-            Application.Current.SessionEnding += (s, e) => { sessionEnding = true; reallyExit = true; Updater.ClosedEarly(); };
+            Application.Current.SessionEnding += (s, e) => { sessionEnding = true; reallyExit = true; Recovery.Exited(); Updater.ClosedEarly(); };   // выключили ПК во время проверки: это не сбой запуска
             try
             {
                 var ev = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);

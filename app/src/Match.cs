@@ -172,6 +172,7 @@ namespace Pckit
 
             if (reports.Count > 0)
             {
+                var loop = LoopCard(reports); if (loop != null) outer.Children.Add(loop);
                 outer.Children.Add(MatchCard(reports[0]));
                 if (reports.Count > 1)
                 {

@@ -142,6 +142,12 @@ namespace Pckit
             cfg.MatchOn = true; MatchStore.Add(MatchStore.FilePath, MatchReport.FromJson(J.O(fixture,"match")));
             ShowMatch(); matchStatus.Text = "Ждёт запуска игры."; await Snap("34-match-report");
             homeHealth = bad.Where(f => J.S(f,"severity") == "ok").ToList(); navPc.IsChecked = true; await Snap("18-home-freezes"); homeHealth = bad;
+            // проверка одного изменения: идёт, стало хуже
+            cfg.Loop = new Dictionary<string, object> { {"title","Схема питания для производительности"}, {"game","Counter-Strike 2"}, {"operation","a1"}, {"at","2026-12-28T00:00:00"} };
+            ShowMatch(); await Snap("35-loop-waiting");
+            foreach (int day in new[] { 20, 21, 29, 30 }) { var m = MatchReport.FromJson(J.O(fixture,"match")); m.At = new DateTime(2026,12,day,20,0,0); m.Freezes = day < 28 ? 7 : 22; m.Low1 = day < 28 ? 171 : 150; MatchStore.Add(MatchStore.FilePath, m); }
+            var worst = MatchStore.Read(MatchStore.FilePath); worst.ForEach(m => { if (m.At.Day > 28) m.Freezes = 22; }); IO.File.Delete(MatchStore.FilePath); worst.Reverse(); foreach (var m in worst) MatchStore.Add(MatchStore.FilePath, m);
+            ShowMatch(); await Snap("36-loop-worse"); cfg.Loop = null;
             cfg.MatchOn = false; IO.File.Delete(MatchStore.FilePath); await Open(navFps,"31-fps"); await Open(navGame,"32-game"); await Open(navMon,"33-monitor");
             await Open(navCheck,"40-check"); await Open(navClean,"41-clean"); await Open(navStart,"42-startup"); await Open(navApps,"43-apps"); await Open(navRepair,"44-repair");
             var sv = Find<ScrollViewer>(page).FirstOrDefault(x => x.ScrollableHeight > 0); if (sv != null) { sv.ScrollToEnd(); await Snap("45-repair-end"); }
@@ -155,6 +161,15 @@ namespace Pckit
             ov.Done("Готово: 2 настройки включены", new List<Tuple<bool,string,string>> { Tuple.Create(true,"Электропитание для производительности",""), Tuple.Create(true,"Отключить ускорение мыши","") },
                 "Перезагрузите компьютер, чтобы всё заработало.", new List<KeyValuePair<string,Action>> { new KeyValuePair<string,Action>("Проверить в игре",()=>{}), new KeyValuePair<string,Action>("Вернуть",()=>{}) });
             await Snap("83-done"); CloseOverlay();
+            var draft = new ReportDraft { Text = "После матча пропадает звук", Nick = "Игрок", Report = J.O(fixture,"report") };
+            await SnapDialog("85-report-preview", () => PreviewReport(draft));
+            Outbox.Save(Outbox.FilePath, draft); await Open(navFeedback,"86-feedback-unsent"); Outbox.Clear(Outbox.FilePath);
+            foreach (bool failed in new[] { true, false })
+            {
+                var rw = new RecoveryWindow(failed) { ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -18000, Top = -18000 };
+                rw.Show(); var c = (FrameworkElement)rw.Content; rw.Content = null; rw.Content = new Border { Background = rw.Background, Child = c };
+                await Shot((FrameworkElement)rw.Content, failed ? "90-recovery" : "91-recovery-menu"); rw.Close();
+            }
             await SnapDialog("84-ask", () => Ask("Сбросить настройки сети?", "Winsock, TCP/IP и кэш DNS вернутся к заводским.", "Сбросить"));
         }
     }

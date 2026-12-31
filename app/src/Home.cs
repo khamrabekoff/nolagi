@@ -121,6 +121,7 @@ namespace Pckit
         /// Находка, которую можно показать большой карточкой или строкой списка.
         class Hint
         {
+            public bool Quiet;   // действие необязательное: главной кнопки нет
             public string Glyph = "", Soft = "AccSoft", Strong = "Acc", Title = "", Text = "", Short = "";
             public List<KeyValuePair<string, Action>> Do = new List<KeyValuePair<string, Action>>();
             public Hint Add(string text, Action act) { Do.Add(new KeyValuePair<string, Action>(text, act)); return this; }
@@ -181,6 +182,14 @@ namespace Pckit
         {
             var problems = Problems().Select(ProblemHint).ToList();
             var match = new List<Hint>();
+            if (cfg.Loop != null)
+            {
+                string game;
+                var x = LoopResult(MatchStore.Read(MatchStore.FilePath), out game);
+                if (x != null && x.State != LoopState.Waiting)
+                    match.Add(new Hint { Glyph = "\uE9D2", Soft = x.State == LoopState.Worse ? "WarnSoft" : "AccSoft", Strong = x.State == LoopState.Worse ? "Warn" : "Acc", Title = LoopTitle(x), Text = "Изменили: " + J.S(cfg.Loop, "title") + ". " + LoopText(x), Short = "Изменили: " + J.S(cfg.Loop, "title") }
+                        .Add("Посмотреть сравнение", () => navMatch.IsChecked = true));
+            }
             if (last != null && last.Freezes > 0)
             {
                 var cause = last.Causes.FirstOrDefault();
@@ -261,7 +270,7 @@ namespace Pckit
             for (int i = 0; i < h.Do.Count; i++)
             {
                 var act = h.Do[i].Value;
-                var b = Btn(h.Do[i].Key, i == 0 ? "Primary" : "Btn"); b.Margin = new Thickness(0, 0, 8, 0); b.Click += (s, e) => act();
+                var b = Btn(h.Do[i].Key, i == 0 && !h.Quiet ? "Primary" : "Btn"); b.Margin = new Thickness(0, 0, 8, 0); b.Click += (s, e) => act();
                 row.Children.Add(b);
             }
             sp.Children.Add(row);

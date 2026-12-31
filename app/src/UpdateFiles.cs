@@ -195,10 +195,35 @@ namespace Pckit
                 UpdateSignature.Valid(J.S(b, "version"), J.S(b, "sha256"), J.S(b, "sig"));
         }
 
+        /// Попадает ли этот ПК в долю. Попавшие при 1% остаются и при 5%, а для каждой версии первыми будут разные люди.
+        public static bool InRollout(string roll, string version, double percent)
+        {
+            if (string.IsNullOrEmpty(roll)) return percent >= 100;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                var h = sha.ComputeHash(Encoding.UTF8.GetBytes(roll + "|" + version));
+                uint n = ((uint)h[0] << 24) | ((uint)h[1] << 16) | ((uint)h[2] << 8) | h[3];
+                return n % 100 < percent;
+            }
+        }
+
         public static Dictionary<string, object> Offer(Dictionary<string, object> response)
         {
-            var rel = J.O(response, "latest");
-            return UpdateNotice.Newer(App.Version, J.S(rel, "version")) && SameOffer(rel, rel) ? rel : null;
+            var s = Telemetry.Cfg ?? Settings.Load();
+            return Pick(response, App.Version, s.Roll, s.Tester);
+        }
+
+        /// latest — для всех, staged — для доли, test — только тем, кто сам включил пробные версии. Берём самую новую подписанную.
+        public static Dictionary<string, object> Pick(Dictionary<string, object> response, string current, string roll, bool tester)
+        {
+            var all = new List<Dictionary<string, object>> { J.O(response, "latest") };
+            var staged = J.O(response, "staged");
+            if (staged != null && InRollout(roll, J.S(staged, "version"), J.N(staged, "rollout"))) all.Add(staged);
+            if (tester) all.Add(J.O(response, "test"));
+            Dictionary<string, object> best = null;
+            foreach (var rel in all)
+                if (rel != null && UpdateNotice.Newer(best == null ? current : J.S(best, "version"), J.S(rel, "version")) && SameOffer(rel, rel)) best = rel;
+            return best;
         }
 
         public static void RestorePrevious()
