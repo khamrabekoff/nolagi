@@ -5,6 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $script:PckitEngineDir = Join-Path $root 'engine'
 . (Join-Path $root 'engine\Common.ps1')
 . (Join-Path $root 'engine\Journal.ps1')
+. (Join-Path $root 'engine\Actions.ps1')   # сверка перед возвратом читает задачу так же, как программа
 . (Join-Path $root 'engine\Startup.ps1')
 $script:PckitStateRoot = Join-Path $env:TEMP 'pckit-startup-test-state'
 New-Item -ItemType Directory -Force -Path $script:PckitStateRoot | Out-Null

@@ -190,7 +190,8 @@ function Set-PckitStartupTaskEnabled {
         if ($Journal) {
             $verb = if ($Enabled) { '/DISABLE' } else { '/ENABLE' }
             $undo = 'schtasks /Change /TN "{0}" {1}' -f $Entry.FullPath, $verb
-            Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('задача {0}' -f $Entry.TaskName)
+            Add-PckitCommandTracked -Journal $Journal -Undo $undo -Note ('задача {0}' -f $Entry.TaskName) `
+                -Probe ('task:' + $Entry.FullPath) -Previous $(if ($Enabled) { 'disabled' } else { 'enabled' }) -Expected $(if ($Enabled) { 'enabled' } else { 'disabled' })
         }
         if ($Enabled) { Enable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null }
         else { Disable-ScheduledTask -TaskPath $Entry.TaskPath -TaskName $Entry.TaskName -ErrorAction Stop | Out-Null }

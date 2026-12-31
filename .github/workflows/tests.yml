@@ -52,6 +52,10 @@ jobs:
           - { name: 'применить, откатить, установить, удалить', script: e2e }
           - { name: 'автообновление', script: update }
           - { name: 'очистка', script: clean }
+          - { name: 'две учётные записи', script: identity }
+          - { name: 'прерывания и конфликты', script: operations }
+          - { name: 'совместимость с 2.2.1', script: compatibility }
+          - { name: 'выбор DNS и возврат', script: dns }
           - { name: 'разбор матча', script: match }
     name: 'сквозная: ${{ matrix.name }}'
     steps:
@@ -59,6 +63,13 @@ jobs:
       - name: Сборка Nolagi.exe
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
+      - name: Журнал 2.2.1
+        if: matrix.script == 'compatibility'
+        uses: actions/checkout@v4
+        with:
+          ref: d1c0dcbafa6e69be14c36f9477896e34d3b3c7b4
+          path: previous
+          persist-credentials: false
       - name: Проверка
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ci\${{ matrix.script }}.ps1

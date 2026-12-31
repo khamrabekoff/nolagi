@@ -213,7 +213,7 @@ namespace Pckit
                 case "scan": case "state": case "health": return 90000;
                 case "fps-status": case "bench-check": case "bios-info":
                 case "startup-list": case "prio-list": case "steam-accounts": return 45000;
-                case "diag": case "clean-list": case "dns-bench": case "apps-list": return 180000;
+                case "diag": case "history": case "dns-adapters": case "clean-list": case "dns-bench": case "apps-list": return 180000;
                 default: // Для новых команд по умолчанию нужна явная остановка.
                     writing = true;
                     return command == "repair-system" ? 7200000 : 600000;

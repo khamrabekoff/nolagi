@@ -95,7 +95,8 @@ Assert-CleanTest ([IO.File]::Exists($protected) -and [IO.File]::Exists((Join-Pat
 $testRoot = Join-Path $box 'fixture'
 $modules = Join-Path $testRoot 'engine'
 [void][IO.Directory]::CreateDirectory($modules)
-foreach ($file in 'Common','Work','Clean') { Copy-Item -LiteralPath (Join-Path $repo "engine\$file.ps1") -Destination $modules }
+foreach ($file in 'Common','Identity','Work','Clean') { Copy-Item -LiteralPath (Join-Path $repo "engine\$file.ps1") -Destination $modules }
+Copy-Item -LiteralPath (Join-Path $repo 'app\src\SessionOwner.cs') -Destination $modules
 $env:NOLAGI_TEST_TEMP = $custom
 $env:NOLAGI_TEST_CACHE = Join-Path $testRoot 'cache'
 [void][IO.Directory]::CreateDirectory($env:NOLAGI_TEST_CACHE)

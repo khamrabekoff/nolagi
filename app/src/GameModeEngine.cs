@@ -554,15 +554,34 @@ namespace Pckit
     /// Автозапуск через планировщик: Nolagi работает от администратора, а обычная автозагрузка (Run) каждый раз спрашивала бы UAC.
     public static class Autostart
     {
-        const string TaskName = "Nolagi";
+        // Своя задача у каждого пользователя ПК: выключив автозапуск у себя, другому его не выключают.
+        const string OldTask = "Nolagi";   // до 2.3.0 задача была одна на всех
+        static string TaskName { get { return OldTask + "-" + SessionOwner.Sid; } }
+
+        static bool Exists(string task) { string x; return Schtasks("/Query /TN \"" + task + "\"", out x) == 0; }
+
+        static bool OldIsMine()
+        {
+            string xml;
+            if (Schtasks("/Query /TN \"" + OldTask + "\" /XML", out xml) != 0) return false;
+            var user = System.Text.RegularExpressions.Regex.Match(xml, "<Principal\\b.*?<UserId>(.*?)</UserId>", System.Text.RegularExpressions.RegexOptions.Singleline).Groups[1].Value;
+            return SessionOwner.ResolveSid(System.Net.WebUtility.HtmlDecode(user)) == SessionOwner.Sid;
+        }
+
+        static bool Delete(string task) { string x; return Schtasks("/Delete /TN \"" + task + "\" /F", out x) == 0; }
 
         public static bool Available { get { return SafeDir.Elevated && Install.IsInstalledCopy; } }
 
-        public static bool On { get { return Available && Schtasks("/Query /TN \"" + TaskName + "\"") == 0; } }
+        public static bool On { get { return Available && (Exists(TaskName) || OldIsMine()); } }
 
         public static bool Set(bool on)
         {
-            if (!on) return Schtasks("/Delete /TN \"" + TaskName + "\" /F") == 0 || !On;
+            if (!on)
+            {
+                Delete(TaskName);
+                if (OldIsMine()) Delete(OldTask);
+                return !On;
+            }
             string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
             string xml =
                 "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n" +
@@ -578,22 +597,36 @@ namespace Pckit
             try
             {
                 File.WriteAllText(file, xml, Encoding.Unicode);
-                return Schtasks("/Create /TN \"" + TaskName + "\" /XML \"" + file + "\" /F") == 0;
+                string output;
+                if (Schtasks("/Create /TN \"" + TaskName + "\" /XML \"" + file + "\" /F", out output) != 0) return false;
+                if (OldIsMine()) Delete(OldTask);
+                return true;
             }
             finally { try { File.Delete(file); } catch { } }
         }
 
-        public static void Remove() { try { Schtasks("/Delete /TN \"" + TaskName + "\" /F"); } catch { } }
+        /// Программу удаляют для всех, поэтому убираем задачи всех пользователей: запускать им больше нечего.
+        public static void Remove()
+        {
+            try
+            {
+                string list;
+                Schtasks("/Query /FO CSV /NH", out list);
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(list, "\"\\\\(Nolagi(?:-S-1-[0-9-]+)?)\""))
+                    Delete(m.Groups[1].Value);
+            }
+            catch { }
+        }
 
         static string Esc(string s) { return System.Security.SecurityElement.Escape(s); }
 
-        static int Schtasks(string args)
+        static int Schtasks(string args, out string output)
         {
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), args)
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using (var p = Process.Start(psi))
             {
-                p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
+                output = p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
                 p.WaitForExit(10000);
                 return p.HasExited ? p.ExitCode : -1;
             }

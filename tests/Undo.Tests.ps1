@@ -21,6 +21,7 @@ if (-not $isWin) {
 . (Join-Path $root 'engine\Actions.ps1')
 . (Join-Path $root 'engine\Clean.ps1')
 $script:PckitStateRoot = $tmp   # никогда не трогать настоящий %ProgramData%\pckit
+$script:PckitConfirmLegacy = $true # в этих сценариях явно подтверждаем записи старого формата
 
 $script:Pass = 0
 $script:Fail = 0
@@ -186,7 +187,7 @@ try {
     $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run
     Assert-That 'пропавшая задача — пропуск, а не ошибка' ($r.Failed -eq 0 -and @($r.Items | Where-Object { $_.Status -eq 'skip' }).Count -eq 1)
     Assert-That 'служба включена и запущена' ($global:Svc.SysMain.Start -eq 'auto' -and $global:Svc.SysMain.Running)
-    Assert-That 'журнал после отката пуст' (Test-PckitJournalEmpty -Journal (Read-PckitJournal))
+    Assert-That 'пропуск отдельно от успеха, запись осталась для повтора' ($r.Ok -eq 3 -and $r.Skipped -eq 1 -and (Read-PckitJournal).commands.Count -eq 1)
     # уже запущенная служба — тоже не ошибка
     Add-PckitCommandTracked -Journal ($j = New-PckitJournal) -Undo 'net start "SysMain"'
     [void](Save-PckitJournal -Journal $j)

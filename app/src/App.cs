@@ -19,7 +19,7 @@ namespace Pckit
 {
     public class App : Application
     {
-        public const string Version = "2.2.2";
+        public const string Version = "2.3.0";
 
         /// Тестовая сборка (nolagi-dev.exe) живёт в своих папках и не трогает установленную программу.
         public static readonly bool Dev = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location).IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -56,8 +56,15 @@ namespace Pckit
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("appkey.txt"))
                 if (s != null) using (var r = new StreamReader(s)) Telemetry.Key = r.ReadToEnd().Trim();
             var args = Environment.GetCommandLineArgs().Skip(1).Select(a => a.ToLowerInvariant()).ToArray();
-            if (args.Contains("/finish-update")) { Updater.Finish(args); return; }
+            // удаление программы личных настроек не касается: его может выполнить и другой администратор
             if (args.Contains("/uninstall")) { Install.Uninstall(args.Contains("/quiet")); return; }
+            if (!SessionOwner.Allowed)
+            {
+                if (!args.Contains("/quiet") && !args.Contains("/tray") && !args.Contains("/finish-update"))
+                    MessageBox.Show(SessionOwner.Reason, "Проверьте учётную запись Windows", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (args.Contains("/finish-update")) { Updater.Finish(args); return; }
             if (Install.EnsureInstalled(args)) return;   // copied to Program Files and started from there
 
             // одна копия: вторая (ярлык, пока Nolagi в трее) просто показывает окно первой
@@ -270,6 +277,7 @@ namespace Pckit
             Telemetry.Hw = hw;
             undoCount = (int)J.N(res, "undoCount");
             BuildItems(J.A(res, "actions"));
+            pendingOperation = J.O(res, "pending");
             legacyChanges = J.O(res, "legacy");
             myths = J.A(res, "myths");
             await Task.Delay(400);
@@ -1364,7 +1372,7 @@ namespace Pckit
             if (sel.Count == 0) return;
             sel = ReviewChanges(sel, true);
             if (sel == null) return;
-            await RunWithOverlay("Откатываю настройки", "undo", sel.Select(i => i.Id).ToList());
+            await ReturnSelected(sel.Select(i => i.Id).ToList());
         }
 
         /// Runs apply/undo; asks to close Steam first when some of the settings live in Steam's own files.
@@ -2043,12 +2051,10 @@ namespace Pckit
             LoadBiosBox(biosBox, needXmp, needRebar);
 
             // ---- DNS
-            outer.Children.Add(SectionHead("Быстрый DNS", "DNS превращает адрес сайта в IP. Быстрый DNS ускоряет открытие сайтов, Steam и лаунчеров. Пинг в самой игре он не меняет.", false));
+            outer.Children.Add(SectionHead("DNS", "DNS превращает адрес сайта в IP. Быстрый DNS может ускорить открытие сайтов и лаунчеров. Пинг в самой игре он не меняет.", false));
             var dnsBox = new StackPanel();
-            var benchBtn = Btn("Замерить скорость DNS", "Primary"); benchBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            dnsBox.Children.Add(benchBtn);
-            benchBtn.Click += async (s, e) => await RunDnsBench(dnsBox);
             outer.Children.Add(Section(dnsBox));
+            ShowDnsAdapters(dnsBox);
 
             var sv = new ScrollViewer { Content = outer, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0) };
             SetPage(PageFrame("Проверка", "Что мешает играм на этом ПК, ремонт Windows и выбор быстрого DNS.", sv));
@@ -2086,94 +2092,6 @@ namespace Pckit
                 catch (Exception ex) { Tell("Не получилось перезагрузить", ex.Message); }
             };
             box.Children.Add(go);
-        }
-
-        async Task RunDnsBench(StackPanel box)
-        {
-            box.Children.Clear();
-            var w = new StackPanel { Orientation = Orientation.Horizontal };
-            w.Children.Add(Spinner(20));
-            var wt = new TextBlock { Text = "  Замеряю…", Foreground = Res("Mut"), VerticalAlignment = VerticalAlignment.Center };
-            w.Children.Add(wt);
-            box.Children.Add(w);
-            Dictionary<string, object> r;
-            try
-            {
-                r = await Bridge.Run("dns-bench", null, m => Dispatcher.BeginInvoke(new Action(() => { if (J.S(m, "t") == "progress") wt.Text = "  Замеряю: " + J.S(m, "text"); })));
-            }
-            catch (Exception ex)
-            {
-                box.Children.Clear();
-                box.Children.Add(new TextBlock { Text = "Ошибка: " + ex.Message, Foreground = Res("Bad"), TextWrapping = TextWrapping.Wrap });
-                return;
-            }
-            box.Children.Clear();
-            var rows = J.A(r, "items");
-            var ok = rows.Where(x => J.N(x, "ms") >= 0).OrderBy(x => J.N(x, "ms")).ToList();
-            var best = ok.FirstOrDefault();
-            bool win11 = J.B(r, "win11");
-            if (rows.Count == 0 || best == null)
-            {
-                box.Children.Add(new TextBlock { Text = "Ни один DNS не ответил. Проверьте интернет.", Foreground = Res("Warn") });
-                return;
-            }
-            var cur = rows.FirstOrDefault(x => J.B(x, "current"));
-            string summary;
-            if (J.B(best, "current")) summary = "Ваш текущий DNS отвечает быстрее всех — менять не нужно.";
-            else if (cur != null && J.N(cur, "ms") >= 0 && J.N(cur, "ms") - J.N(best, "ms") < 10) summary = "Разница меньше 10 мс — менять DNS не обязательно.";
-            else summary = "Быстрее всего: " + J.S(best, "name") + ". Можно выбрать его кнопкой ниже.";
-            box.Children.Add(new TextBlock { Text = summary, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-
-            var doh = new CheckBox { Style = St("Chk"), IsChecked = true, Margin = new Thickness(0, 0, 0, 8), Visibility = win11 ? Visibility.Visible : Visibility.Collapsed };
-            doh.Content = new TextBlock { Text = "Шифровать запросы (DNS-over-HTTPS) — провайдер не видит, какие сайты вы открываете", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 0, 0) };
-            foreach (var x in rows.OrderBy(x => J.N(x, "ms") < 0 ? 99999 : J.N(x, "ms")))
-            {
-                var g = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var t = new StackPanel();
-                var tl = new WrapPanel();
-                tl.Children.Add(new TextBlock { Text = J.S(x, "name"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) });
-                if (x == best) tl.Children.Add(Pill("самый быстрый", "OkSoft", "Ok", null));
-                t.Children.Add(tl);
-                t.Children.Add(new TextBlock { Text = J.S(x, "servers") + (J.S(x, "note").Length > 0 ? " · " + J.S(x, "note") : ""), FontSize = 12.5, Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap });
-                double ms = J.N(x, "ms");
-                var msT = new TextBlock { Text = ms < 0 ? "нет ответа" : ms + " мс", VerticalAlignment = VerticalAlignment.Center, Foreground = ms < 0 ? Res("Bad") : Res("Txt"), FontWeight = FontWeights.SemiBold };
-                Grid.SetColumn(msT, 1);
-                g.Children.Add(t); g.Children.Add(msT);
-                if (!J.B(x, "current") && ms >= 0)
-                {
-                    var pick = Btn("Выбрать"); pick.VerticalAlignment = VerticalAlignment.Center;
-                    string key = J.S(x, "key"), name = J.S(x, "name");
-                    bool canDoh = J.B(x, "doh");
-                    pick.Click += async (s, e) =>
-                    {
-                        var ids = new List<string> { key };
-                        if (canDoh && win11 && doh.IsChecked == true) ids.Add("doh");
-                        var ov = ShowOverlay("Меняю DNS на " + name);
-                        ov.Step.Text = "Меняю настройки сетевых адаптеров"; ov.Counter.Text = "";
-                        var lines = new List<Tuple<bool, string, string>>();
-                        string head;
-                        try
-                        {
-                            var res = await RunTool("", "dns-set", ids, lines, ov);
-                            undoCount = (int)J.N(res, "undoCount");
-                            head = J.N(res, "failed") > 0 ? "Сделано не всё" : "DNS изменён на " + name;
-                        }
-                        catch (Exception ex) { head = "Ошибка: " + ex.Message; }
-                        ov.Done(head, lines, "Вернуть прежний DNS можно во вкладке «Откат».");
-                        await RunDnsBench(box);
-                    };
-                    Grid.SetColumn(pick, 2);
-                    g.Children.Add(pick);
-                }
-                box.Children.Add(g);
-            }
-            box.Children.Add(doh);
-            var again = new Button { Content = "Замерить ещё раз", Style = St("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
-            again.Click += async (s, e) => await RunDnsBench(box);
-            box.Children.Add(again);
         }
 
         // =================================================================== Встроенные приложения
@@ -2264,65 +2182,10 @@ namespace Pckit
         // =================================================================== Откат
 
         bool historyWriteFailed;
-        void ShowUndo()
+        void AddOldHistory(StackPanel sp)
         {
-            var sp = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
-            var c1 = new StackPanel();
-            c1.Children.Add(new TextBlock { Text = "Отдельные настройки", FontSize = 17, FontWeight = FontWeights.SemiBold });
-            c1.Children.Add(new TextBlock { Text = "Во вкладке «Настройки» отметьте включённые пункты и нажмите «Откатить». Так можно вернуть только то, что мешает.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
-            var goSet = Btn("Открыть настройки"); goSet.HorizontalAlignment = HorizontalAlignment.Left;
-            goSet.Click += (s, e) =>
-            {
-                curSection = UndoFilter;
-                navSet.IsChecked = true;
-                search.Text = "";
-                ApplyFilter();
-            };
-            c1.Children.Add(goSet);
-            var card1 = Card(c1); card1.Margin = new Thickness(0, 0, 0, 12);
-            sp.Children.Add(card1);
-
-            var c2 = new StackPanel();
-            c2.Children.Add(new TextBlock { Text = "Вернуть всё как было", FontSize = 17, FontWeight = FontWeights.SemiBold });
-            c2.Children.Add(new TextBlock { Text = undoCount > 0 ? "Nolagi вернёт все свои изменения (" + undoCount + ") к состоянию до первого запуска. Файлы, удалённые чисткой, не вернуть." : "Nolagi пока ничего не менял — откатывать нечего.", Foreground = Res("Mut"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
-            var all = Btn("Вернуть всё", "Danger"); all.HorizontalAlignment = HorizontalAlignment.Left; all.IsEnabled = undoCount > 0;
-            all.Click += async (s, e) =>
-            {
-                if (tracker != null && tracker.Recording) { Tell("Идёт замер FPS", "Остановите запись (Ctrl+F11) и повторите."); return; }
-                if (!Ask("Вернуть всё как было?", "Nolagi отменит все свои изменения (" + undoCount + ") и вернёт значения, которые были до первого запуска. Потом понадобится перезагрузка.", "Вернуть всё", "Отмена", true)) return;
-                await WithSteamClosed(items.Any(i => i.Undoable && J.B(i.Data, "needsSteamClosed")), async () =>
-                {
-                var ov = ShowOverlay("Возвращаю всё как было");
-                var lines = new List<Tuple<bool, string, string>>();
-                string head;
-                try
-                {
-                    var r = await Bridge.Run("undoall", null, m => Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        if (J.S(m, "t") == "progress") ov.Progress(0, 1, J.S(m, "text"));
-                        else if (J.S(m, "t") == "item" && !J.B(m, "ok")) lines.Add(Tuple.Create(false, J.S(m, "id"), J.S(m, "msg")));
-                    })));
-                    undoCount = (int)J.N(r, "undoCount");
-                    head = "Возвращено: " + J.N(r, "ok") + (J.N(r, "failed") > 0 ? ", не получилось: " + J.N(r, "failed") : "");
-                    var outcome = new[] { new KeyValuePair<string, bool>("ALL", J.N(r, "failed") == 0 && undoCount == 0) };
-                    cfg.RecordChanges("undoall", outcome);
-                    cfg.Watched.Clear(); drifted.Clear();
-                    historyWriteFailed = !cfg.Save();
-                    Telemetry.Send("rollback", outcome);
-                    // что именно не вернулось — раньше в панель приходило только «откат: ошибка»
-                    if (lines.Count > 0) Telemetry.Error("undoall", string.Join("; ", lines.Select(x => x.Item2 + ": " + x.Item3)));
-                }
-                catch (Exception ex) { head = "Ошибка: " + ex.Message; Telemetry.Error("undoall", ex.Message); }
-                // state changed everywhere - re-read it
-                try { var st = await Bridge.Run("state", null, null); BuildItems(J.A(st, "actions")); } catch { }
-                ov.Done(head, lines, "Перезагрузите компьютер, чтобы всё вернулось полностью.");
-                ShowUndo();
-                }, null);
-            };
-            c2.Children.Add(all);
-            sp.Children.Add(Card(c2));
             var changes = new StackPanel();
-            changes.Children.Add(T("История настроек", 17, "Txt", FontWeights.SemiBold));
+            changes.Children.Add(T("Последние результаты", 17, "Txt", FontWeights.SemiBold));
             changes.Children.Add(T("Последние 30 операций на этом ПК. История показывает результат на момент проверки, доступность отката определяет журнал.", 13, "Mut"));
             if (historyWriteFailed) changes.Children.Add(T("Последнюю операцию пока не удалось сохранить в истории.", 13, "Warn"));
             if (cfg.Changes.Count == 0) changes.Children.Add(T("Новые применения и откаты появятся здесь.", 13, "Mut"));
@@ -2343,7 +2206,7 @@ namespace Pckit
             var card = Card(changes);
             card.Margin = new Thickness(0, 12, 0, 0);
             sp.Children.Add(card);
-            SetPage(PageFrame("Откат", "Верните отдельные настройки или все значения, сохранённые в журнале.", Scroll(sp)));
+
         }
     }
 }

@@ -270,13 +270,12 @@ function Get-PckitNvSetting {
 }
 
 function Add-PckitNvTracked {
-    param($Journal, [string]$Exe, [uint32]$Id, [string]$Title, $Previous)
+    param($Journal, [string]$Exe, [uint32]$Id, [string]$Title, $Previous, $Expected)
     if (-not $Journal.Contains('nvidia')) { $Journal.nvidia = New-Object System.Collections.ArrayList }
     # одну настройку записываем один раз: при повторном применении первое «до» не теряем
     foreach ($e in @($Journal.nvidia)) {
-        if ($script:PckitBatchSince -and $e -and [string]$e.at -lt $script:PckitBatchSince) { continue }
-        if ($script:PckitCurrentAct -and $e -and [string]$e.act -and [string]$e.act -ne $script:PckitCurrentAct) { continue }
-        if ($e -and [string]$e.exe -eq $Exe -and [uint32]$e.id -eq $Id) { return }
+        if (-not (Test-PckitVisibleEntry $e) -or -not (Test-PckitSameBatch $e)) { continue }
+        if ([string]$e.exe -eq $Exe -and [uint32]$e.id -eq $Id) { return }
     }
     $restore = 'default'
     $value = $null
@@ -288,6 +287,7 @@ function Add-PckitNvTracked {
             restore = $restore
             value   = $value
             profile = [string]$Previous.Profile
+            expected = [string]$Expected
             at      = (Get-Date).ToString('s')
         })
 }
@@ -311,7 +311,7 @@ function Invoke-PckitStepNvidia {
         return [pscustomobject]@{ Status = 'dry'; Message = ('NVIDIA «{0}»: {1}' -f $cur.Profile, $Step.title); Failed = 0 }
     }
     try {
-        if ($Journal) { Add-PckitNvTracked -Journal $Journal -Exe $exe -Id $id -Title ([string]$Step.title) -Previous $cur }
+        if ($Journal) { Add-PckitNvTracked -Journal $Journal -Exe $exe -Id $id -Title ([string]$Step.title) -Previous $cur -Expected $target }
         $code = [Pckit.NvDrs]::SetDword($exe, $id, $target)
         if ($code -ne 0) { return [pscustomobject]@{ Status = 'fail'; Message = ('nvapi код {0}' -f $code); Failed = 1 } }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }

@@ -459,7 +459,7 @@ function Get-PckitHealthReport {
     $journalCount = Get-PckitJournalCount -Journal $journal
     if ($journalCount -gt 0) {
         [void]$findings.Add((New-PckitFinding -Severity 'info' -Title ('В журнале {0} изменений — их можно отменить' -f $journalCount) `
-                    -Detail $(try { 'Первое изменение: {0:dd.MM.yyyy}.' -f [datetime]$journal.created } catch { '' }) `
+                    -Detail $(try { 'Первое изменение: {0:dd.MM.yyyy}.' -f [datetime](Get-PckitFirstVisibleDate $journal) } catch { '' }) `
                     -Hint 'Вкладка «Откат»: можно вернуть всё или по одной настройке.' -Link 'pckit:undo'))
     }
 
@@ -477,7 +477,7 @@ function Get-PckitHealthReport {
         Info       = $info
         Ok         = $okCount
         Cs2Path    = $cs2
-        JournalAge = $journal.created
+        JournalAge = (Get-PckitFirstVisibleDate $journal)
         JournalCount = $journalCount
     }
 }

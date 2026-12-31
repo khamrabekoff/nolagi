@@ -10,6 +10,8 @@ param(
     [string]$IdsFile = '',
     [string]$Root = '',
     [ValidatePattern('^([1-9][0-9]{0,9})?$')][string]$SteamAccount = '',
+    [switch]$ConfirmLegacy,    # старые записи журнала без владельца — мои
+    [switch]$Force,            # вернуть прежнее, даже если значение потом изменили не через Nolagi
     [switch]$NoRestorePoint   # пользователь сам согласился применить без точки восстановления Windows
 )
 
@@ -18,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-function Out-Msg($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Depth 6 -Compress)); [Console]::Out.Flush() }
+function Out-Msg($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Depth 10 -Compress)); [Console]::Out.Flush() }
 # ids come in a UTF-8 JSON file: names of startup entries may contain commas and quotes
 function Get-IdList {
     if (-not $IdsFile -or -not (Test-Path -LiteralPath $IdsFile)) { return @() }
@@ -28,6 +30,9 @@ function Get-IdList {
 
 try {
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root 'engine') -Filter *.ps1) { . $f.FullName }
+    try { Assert-PckitOwnerSession }
+    catch { Out-Msg @{ t = 'error'; code = 'identity'; msg = $_.Exception.Message }; exit 1 }
+    $script:PckitConfirmLegacy = [bool]$ConfirmLegacy
     $dataDir = Join-Path $Root 'data'
     $script:PckitSteamAccount = $SteamAccount
 
@@ -74,7 +79,7 @@ try {
     function Get-UndoableIds {
         $j = Read-PckitJournal
         $set = @{}
-        foreach ($k in $script:PckitJournalKinds) { foreach ($e in @($j.$k)) { if ($e -and $e.act) { $set[[string]$e.act] = $true } } }
+        foreach ($k in $script:PckitJournalKinds) { foreach ($e in @($j.$k)) { if ((Test-PckitVisibleEntry $e) -and $e.act) { $set[[string]$e.act] = $true } } }
         return $set
     }
 
@@ -125,7 +130,7 @@ try {
     }
 
     # команды, которые пишут журнал отката, — строго по одной: иначе две копии моста затрут записи друг друга
-    if ($Cmd -in 'repair-legacy', 'clean', 'apps-remove', 'repair-system', 'repair-network', 'bios-restart', 'apply', 'undo', 'undoall', 'startup-off', 'startup-on', 'bench-enable', 'dns-set', 'prio-set', 'prio-unset') {
+    if ($Cmd -in 'repair-legacy', 'clean', 'apps-remove', 'repair-system', 'repair-network', 'bios-restart', 'apply', 'undo', 'undoall', 'undo-operation', 'forget-operation', 'resume', 'startup-off', 'startup-on', 'bench-enable', 'dns-set', 'prio-set', 'prio-unset') {
         $journalLock = New-Object System.Threading.Mutex($false, 'Global\NolagiJournal')
         try { if (-not $journalLock.WaitOne(30000)) { throw 'Журнал занят. Закройте другую копию Nolagi и повторите.' } }
         catch [System.Threading.AbandonedMutexException] { }
@@ -133,6 +138,88 @@ try {
         [void](Read-PckitJournal)
     }
     $script:PckitWriteJournalBeforeChange = $Cmd -in 'startup-off', 'startup-on', 'dns-set', 'prio-set', 'prio-unset'
+    # Новые изменения поверх прерванных запутали бы «как было»: сначала закончить или вернуть прошлую операцию.
+    if ($Cmd -in 'apply', 'undo', 'startup-off', 'startup-on', 'dns-set', 'prio-set', 'prio-unset', 'bench-enable', 'forget-operation') { Assert-PckitNoPending }
+    # одно нажатие — одна операция; для «Применить» номер задаёт Start-PckitOperation
+    if ($script:PckitWriteJournalBeforeChange -or $Cmd -eq 'bench-enable') { $script:PckitOperationId = New-PckitOperationId }
+
+    function Get-ActionTitles {
+        $t = @{}
+        foreach ($a in @(Get-PckitActions -Directory $dataDir)) { $t[[string]$a.id] = [string](Expand-PckitActionText -Action $a -Text ([string]$a.title)) }
+        return $t
+    }
+
+    # Применить список настроек одной операцией. Повторный вызов с тем же номером заканчивает прерванную.
+    function Invoke-ApplyOperation($ids, $operationId, $restorePoint) {
+        $all = @(Get-PckitActions -Directory $dataDir)
+        # no @() around it: the function returns , @(...) and @() would nest the array
+        $sel = Sort-PckitActionsPowerFirst -Actions @($all | Where-Object { $ids -contains $_.id })
+        $script:PckitOperationId = $operationId
+        $n = $sel.Count + 1; $i = 0
+        foreach ($a in $sel) {
+            $i++
+            Out-Msg @{ t = 'progress'; i = $i; n = $n; text = (Expand-PckitActionText -Action $a -Text ([string]$a.title)) }
+            try {
+                $res = Invoke-PckitActions -Actions @($a) -Run
+                $r = @($res.Results)[0]
+                $fails = @($r.Results | Where-Object { $_.Status -eq 'fail' })
+                $skips = @($r.Results | Where-Object { $_.Status -eq 'skip' })
+                if ($fails.Count) { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = (($fails | ForEach-Object { $_.Message }) -join '; ') } }
+                # пропуск (службы или задачи нет на этом ПК) — не ошибка: итог решает проверка после применения
+                elseif ($skips.Count) {
+                    $hasAppliedStep = [bool](@($r.Results | Where-Object { $_.Status -eq 'ok' }).Count)
+                    Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $hasAppliedStep; msg = ('пропущено: {0}' -f (($skips | ForEach-Object { $_.Message }) -join '; ')) }
+                }
+                else { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $true; msg = '' } }
+            } catch {
+                Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = $_.Exception.Message }
+            }
+        }
+        # после обновления программы настройки могло не стать в каталоге: говорим об этом, а не молчим
+        foreach ($id in @($ids | Where-Object { @($sel | ForEach-Object { [string]$_.id }) -notcontains $_ })) {
+            Out-Msg @{ t = 'item'; id = [string]$id; ok = $false; msg = 'этой настройки больше нет в Nolagi' }
+        }
+        Out-Msg @{ t = 'progress'; i = $n; n = $n; text = 'Проверяю, что всё применилось' }
+        Confirm-PckitOperation -OperationId $operationId
+        Complete-PckitOperation
+        $hw = Get-PckitHardwareProfile
+        Out-Msg @{ t = 'result'; operationId = $operationId; actions = (Get-ActionRows $sel $hw); restorePoint = [string]$restorePoint.Status; restorePointMessage = [string]$restorePoint.Message; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+    }
+
+    # Вернуть: $target = action | operation | all. Прерванный возврат заканчивается этим же вызовом: уже возвращённых записей в журнале нет.
+    function Invoke-UndoOperation($target, $ids, $force) {
+        $titles = Get-ActionTitles
+        $sum = @{ ok = 0; failed = 0; skipped = 0; conflicts = 0; unconfirmed = 0 }
+        $rank = @{ dry = 0; ok = 0; skip = 1; conflict = 2; fail = 3 }
+        $list = if ($target -eq 'all') { @('') } else { @($ids) }
+        $i = 0
+        foreach ($id in $list) {
+            $i++
+            Out-Msg @{ t = 'progress'; i = $i; n = $list.Count; text = $(if ($target -eq 'action' -and $titles[$id]) { $titles[$id] } else { 'Возвращаю прежние значения' }) }
+            $which = @{}
+            if ($target -eq 'action') { $which.ActionId = $id } elseif ($target -eq 'operation') { $which.OperationId = $id }
+            $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run -Force:$force @which
+            $sum.ok += $r.Ok; $sum.failed += $r.Failed; $sum.skipped += $r.Skipped; $sum.conflicts += $r.Conflicts; $sum.unconfirmed += $r.Unconfirmed
+            # одна строка на настройку: худший исход её шагов
+            foreach ($g in @($r.Items | Group-Object Act)) {
+                $worst = @($g.Group | Sort-Object { $rank[$_.Status] } -Descending)[0]
+                $title = if ($titles[$g.Name]) { $titles[$g.Name] } elseif ($worst.ActTitle) { $worst.ActTitle } else { $worst.Title }
+                $text = @($g.Group | Where-Object { $_.Status -eq $worst.Status -and $_.Message } | ForEach-Object { $_.Message } | Select-Object -Unique) -join '; '
+                Out-Msg @{ t = 'item'; id = [string]$g.Name; title = $title; status = $worst.Status; ok = ($worst.Status -eq 'ok'); msg = $text }
+            }
+            if ($target -eq 'action' -and -not $r.Items.Count) {
+                $sum.skipped++
+                Out-Msg @{ t = 'item'; id = $id; title = [string]$titles[$id]; status = 'skip'; ok = $false; msg = 'возвращать нечего: настройку включили не через Nolagi' }
+            }
+        }
+        Complete-PckitOperation
+        $sum.t = 'result'
+        $sum.undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal))
+        if ($target -eq 'action') {
+            $sum.actions = (Get-ActionRows @(Get-PckitActions -Directory $dataDir | Where-Object { $ids -contains $_.id }) (Get-PckitHardwareProfile))
+        }
+        Out-Msg $sum
+    }
 
     function Test-PckitLegacyChanges {
         return @{
@@ -160,7 +247,7 @@ try {
             Out-Msg @{ t = 'step'; key = 'tweaks'; text = 'Текущие настройки Windows' }
             $rows = Get-ActionRows $actions $hw -Progress
             $j = Read-PckitJournal
-            Out-Msg @{ t = 'result'; hw = (Get-HwPayload $hw); actions = $rows; legacy = (Test-PckitLegacyChanges); undoCount = (Get-PckitJournalCount -Journal $j); myths = @($actions | Where-Object { $_.myth } | ForEach-Object { [pscustomobject]@{ title = [string]$_.title; what = [string]$_.what; effect = [string]$_.effect } }) }
+            Out-Msg @{ t = 'result'; pending = (Get-PckitPendingInfo $j); hw = (Get-HwPayload $hw); actions = $rows; legacy = (Test-PckitLegacyChanges); undoCount = (Get-PckitJournalCount -Journal $j); myths = @($actions | Where-Object { $_.myth } | ForEach-Object { [pscustomobject]@{ title = [string]$_.title; what = [string]$_.what; effect = [string]$_.effect } }) }
         }
         'state' {
             $hw = Get-PckitHardwareProfile
@@ -169,13 +256,10 @@ try {
             Out-Msg @{ t = 'result'; actions = (Get-ActionRows $actions $hw); undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'apply' {
-            $want = Get-IdList
-            $all = @(Get-PckitActions -Directory $dataDir)
-            # no @() around it: the function returns , @(...) and @() would nest the array
-            $sel = Sort-PckitActionsPowerFirst -Actions @($all | Where-Object { $want -contains $_.id })
+            $want = @(Get-IdList)
+            $sel = @(Get-PckitActions -Directory $dataDir | Where-Object { $want -contains $_.id })
             if (-not $sel.Count) { throw 'Нет выбранных настроек для применения.' }
-            $n = $sel.Count + 1
-            Out-Msg @{ t = 'progress'; i = 0; n = $n; text = 'Точка восстановления Windows' }
+            Out-Msg @{ t = 'progress'; i = 0; n = $sel.Count + 1; text = 'Точка восстановления Windows' }
             if ($NoRestorePoint) { $rp = [pscustomobject]@{ Status = 'skipped'; Message = 'Применено без точки восстановления Windows. Прежние значения записаны в журнал Nolagi' } }
             else {
                 try { $rp = New-PckitRestorePoint -Run } catch { $rp = [pscustomobject]@{ Status = 'failed'; Message = $_.Exception.Message } }
@@ -185,55 +269,50 @@ try {
                     exit 1
                 }
             }
-            $i = 0
-            foreach ($a in $sel) {
-                $i++
-                Out-Msg @{ t = 'progress'; i = $i; n = $n; text = (Expand-PckitActionText -Action $a -Text ([string]$a.title)) }
-                try {
-                    $res = Invoke-PckitActions -Actions @($a) -Run
-                    $r = @($res.Results)[0]
-                    $fails = @($r.Results | Where-Object { $_.Status -eq 'fail' })
-                    $skips = @($r.Results | Where-Object { $_.Status -eq 'skip' })
-                    if ($fails.Count) { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = (($fails | ForEach-Object { $_.Message }) -join '; ') } }
-                    # пропуск (службы или задачи нет на этом ПК) — не ошибка: итог решает проверка после применения
-                    elseif ($skips.Count) {
-                        $hasAppliedStep = [bool](@($r.Results | Where-Object { $_.Status -eq 'ok' }).Count)
-                        Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $hasAppliedStep; msg = ('пропущено: {0}' -f (($skips | ForEach-Object { $_.Message }) -join '; ')) }
-                    }
-                    else { Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $true; msg = '' } }
-                } catch {
-                    Out-Msg @{ t = 'item'; id = [string]$a.id; ok = $false; msg = $_.Exception.Message }
-                }
+            $steam = [bool](@($sel | ForEach-Object { $_.steps } | Where-Object { [string]$_.type -eq 'cs2launch' }).Count)
+            $ids = @($sel | ForEach-Object { [string]$_.id })
+            $operation = Start-PckitOperation -Kind apply -Ids $ids -NeedsSteamClosed $steam
+            Invoke-ApplyOperation $ids $operation $rp
+        }
+        'resume' {
+            $p = (Read-PckitJournal).pending
+            if (-not $p) { throw 'Прерванной операции больше нет. Обновите журнал.' }
+            $asked = @(Get-IdList)
+            if ($asked.Count -and $asked[0] -ne [string]$p.id) { throw 'Прервана другая операция. Обновите журнал.' }
+            if ($p.kind -eq 'undo') {
+                if ($p.confirmLegacy) { $script:PckitConfirmLegacy = $true }
+                Invoke-UndoOperation ([string]$p.target) @($p.ids) ([bool]$p.force)
+            } else {
+                Invoke-ApplyOperation @($p.ids) ([string]$p.id) ([pscustomobject]@{ Status = 'exists'; Message = '' })
             }
-            Out-Msg @{ t = 'progress'; i = $n; n = $n; text = 'Проверяю, что всё применилось' }
-            $hw = Get-PckitHardwareProfile
-            Out-Msg @{ t = 'result'; actions = (Get-ActionRows $sel $hw); restorePoint = [string]$rp.Status; restorePointMessage = [string]$rp.Message; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'undo' {
-            $want = Get-IdList
-            $all = @(Get-PckitActions -Directory $dataDir)
-            $i = 0
-            foreach ($id in $want) {
-                $i++
-                $a = $all | Where-Object { $_.id -eq $id } | Select-Object -First 1
-                $title = if ($a) { Expand-PckitActionText -Action $a -Text ([string]$a.title) } else { $id }
-                Out-Msg @{ t = 'progress'; i = $i; n = $want.Count; text = $title }
-                try {
-                    $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run -ActionId $id
-                    Out-Msg @{ t = 'item'; id = $id; ok = ($r.Failed -eq 0 -and $r.Ok -gt 0); msg = $(if ($r.Failed) { (@($r.Items | Where-Object { $_.Status -eq 'fail' } | ForEach-Object { $_.Message }) -join '; ') } elseif ($r.Ok -eq 0) { 'нечего откатывать: настройку включили не через Nolagi' } else { '' }) }
-                } catch { Out-Msg @{ t = 'item'; id = $id; ok = $false; msg = $_.Exception.Message } }
-            }
-            $hw = Get-PckitHardwareProfile
-            Out-Msg @{ t = 'result'; actions = (Get-ActionRows @($all | Where-Object { $want -contains $_.id }) $hw); undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+            $want = @(Get-IdList)
+            if (-not $want.Count) { throw 'Не выбрано, что вернуть.' }
+            [void](Start-PckitOperation -Kind undo -Target action -Ids $want -Force ([bool]$Force))
+            Invoke-UndoOperation 'action' $want ([bool]$Force)
+        }
+        'undo-operation' {
+            $want = @(Get-IdList)
+            if ($want.Count -ne 1) { throw 'Не выбрана операция.' }
+            $p = (Read-PckitJournal).pending
+            # прерванное применение можно сразу вернуть; любую другую операцию — только когда прерванной нет
+            if ($p -and [string]$p.id -ne $want[0]) { Assert-PckitNoPending }
+            [void](Start-PckitOperation -Kind undo -Target operation -Ids $want -Force ([bool]$Force))
+            Invoke-UndoOperation 'operation' $want ([bool]$Force)
         }
         'undoall' {
-            Out-Msg @{ t = 'progress'; i = 0; n = 1; text = 'Возвращаю все изменения Nolagi' }
-            $r = Restore-PckitJournal -Journal (Read-PckitJournal) -Run
-            # в списке ошибок — название настройки, а не путь в реестре
-            $names = @{}
-            foreach ($a in @(Get-PckitActions -Directory $dataDir)) { $names[[string]$a.id] = [string]$a.title }
-            foreach ($it in @($r.Items)) { Out-Msg @{ t = 'item'; id = $(if ($it.Act -and $names[$it.Act]) { $names[$it.Act] } else { [string]$it.Title }); ok = ($it.Status -ne 'fail'); msg = [string]$it.Message } }
-            Out-Msg @{ t = 'result'; ok = $r.Ok; failed = $r.Failed; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+            [void](Start-PckitOperation -Kind undo -Target all -Force ([bool]$Force))
+            Invoke-UndoOperation 'all' @() ([bool]$Force)
+        }
+        'forget-operation' {
+            $n = 0
+            foreach ($id in @(Get-IdList)) { $n += Remove-PckitStuckEntries -OperationId $id }
+            Out-Msg @{ t = 'result'; removed = $n; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+        }
+        'history' {
+            $j = Read-PckitJournal
+            Out-Msg @{ t = 'result'; operations = @(Get-PckitHistory -Journal $j -Titles (Get-ActionTitles)); pending = (Get-PckitPendingInfo $j); undoCount = (Get-PckitJournalCount -Journal $j) }
         }
         'clean-list' {
             $targets = @(Get-PckitCleanTargets | Where-Object { $_.Kind -notin 'info', 'dism' -or $_.Id -in 'temp.windows','temp.user' })
@@ -294,6 +373,7 @@ try {
             foreach ($e in $sel) {
                 $i++
                 Out-Msg @{ t = 'progress'; i = $i - 1; n = $sel.Count; text = [string]$e.Name }
+                $script:PckitCurrentAct = 'startup.' + $e.Id; $script:PckitCurrentTitle = $(if ($on) { 'Автозагрузка включена · ' } else { 'Автозагрузка отключена · ' }) + $e.Name
                 $r = Set-PckitStartupEnabled -Entry $e -Enabled $on -Journal $journal
                 if ($r.Status -eq 'ok') { $ok++ } else { $failed++ }
                 Out-Msg @{ t = 'item'; id = [string]$e.Id; name = [string]$e.Name; ok = ($r.Status -eq 'ok'); msg = [string]$r.Message }
@@ -314,16 +394,27 @@ try {
             foreach ($s in $steps) { Out-Msg @{ t = 'item'; id = $s.Text; name = $s.Text; ok = $s.Ok; msg = '' } }
             Out-Msg @{ t = 'result'; ok = @($steps | Where-Object { $_.Ok }).Count; failed = @($steps | Where-Object { -not $_.Ok }).Count }
         }
+        'dns-adapters' {
+            # работает и без интернета: по этому списку возвращают прежний DNS
+            $undoable = Get-UndoableIds
+            $rows = @(Get-PckitDnsAdapters | ForEach-Object {
+                    [pscustomobject]@{ id = [string]$_.Id; name = [string]$_.Alias; servers = (@($_.Servers) -join ', '); ready = [bool]$_.Ready
+                        reason = [string]$_.Reason; dhcp = [bool]$_.Dhcp; undoable = [bool]$undoable['dns.' + $_.Id] }
+                })
+            Out-Msg @{ t = 'result'; items = $rows }
+        }
         'dns-bench' {
-            $b = Get-PckitDnsBenchmark -OnStep { param($text) Out-Msg @{ t = 'progress'; i = 0; n = 0; text = $text } }
+            # ids: [adapterId]
+            $b = Get-PckitDnsBenchmark -AdapterId ([string]@(Get-IdList)[0]) -OnStep { param($text) Out-Msg @{ t = 'progress'; i = 0; n = 0; text = $text } }
             $rows = @($b.Rows | ForEach-Object { [pscustomobject]@{ key = $_.Key; name = $_.Name; servers = $_.Servers; ms = $(if ($null -eq $_.Ms) { -1 } else { $_.Ms }); current = [bool]$_.Current; doh = [bool]$_.Doh; note = [string]$_.Note } })
-            Out-Msg @{ t = 'result'; items = $rows; adapters = @($b.Adapters); win11 = ([Environment]::OSVersion.Version.Build -ge 22000) }
+            Out-Msg @{ t = 'result'; items = $rows; snapshot = [string]$b.Snapshot; win11 = ([Environment]::OSVersion.Version.Build -ge 22000) }
         }
         'dns-set' {
-            # ids: [key, "doh"?]
+            # ids: [adapterId, key, snapshot, "doh"?]
             $want = @(Get-IdList)
-            $journal = Read-PckitJournal
-            $done = @(Set-PckitDns -Key ([string]$want[0]) -Doh ($want -contains 'doh') -Journal $journal)
+            if ($want.Count -lt 3) { throw 'Сначала выберите сетевой адаптер и DNS. Ничего не изменено.' }
+            $script:PckitCurrentTitle = 'DNS сетевого адаптера'
+            $done = @(Set-PckitDns -AdapterId $want[0] -Key $want[1] -ExpectedState $want[2] -Doh ($want -contains 'doh') -Journal (Read-PckitJournal))
             foreach ($d in $done) { Out-Msg @{ t = 'item'; id = $d.Alias; name = $d.Alias; ok = $d.Ok; msg = $d.Message } }
             Out-Msg @{ t = 'result'; ok = @($done | Where-Object { $_.Ok }).Count; failed = @($done | Where-Object { -not $_.Ok }).Count; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
@@ -356,6 +447,7 @@ try {
             $journal = Read-PckitJournal
             $ok = 0; $failed = 0
             foreach ($exe in $want) {
+                $script:PckitCurrentAct = 'prio.' + $exe; $script:PckitCurrentTitle = 'Приоритет процессора · ' + $exe
                 $r = Set-PckitGamePriority -Exe ([string]$exe) -High $high -Journal $journal
                 if ($r.Ok) { $ok++ } else { $failed++ }
                 Out-Msg @{ t = 'item'; id = [string]$exe; name = [string]$exe; ok = [bool]$r.Ok; msg = [string]$r.Message }
