@@ -125,7 +125,11 @@ namespace Pckit
             pendingOperation = J.O(fixture,"interrupted"); ShowMyPc(); await Snap("15-home-interrupted"); pendingOperation = null;
             healthError = "timeout"; homeHealth = null; ShowMyPc(); await Snap("16-home-check-failed"); healthError = null;
             homeHealth = bad.Where(f => J.S(f,"severity") == "ok").ToList();
+            var noData = J.Parse("{\"severity\":\"error\",\"title\":\"Состояние дисков\"}");
+            homeHealth = bad.Concat(new[] { noData }).ToList(); ShowMyPc(); await Snap("19-home-partial-advice");
+            homeHealth = bad.Where(f => J.S(f,"severity") == "ok").Concat(new[] { noData }).ToList();
             var rec = items.Where(CanSelectRecommendation).ToList(); foreach (var i in rec) i.Data["recommended"] = false;
+            ShowMyPc(); await Snap("19-home-partial"); homeHealth.Remove(noData);
             ShowMyPc(); await Snap("17-home-good"); await Open(navSet,"25-optimize-nothing"); foreach (var i in rec) i.Data["recommended"] = true;
             homeHealth = bad;
             optPicked = false; navPc.IsChecked = true; await Open(navSet,"20-optimize");

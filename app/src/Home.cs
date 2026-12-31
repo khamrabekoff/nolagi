@@ -147,12 +147,24 @@ namespace Pckit
             if (NeedsReboot)
                 yield return new Hint { Glyph = "\uE777", Title = "Перезагрузите компьютер", Text = "Часть настроек уже записана, но заработает после перезагрузки." }
                     .Add("Перезагрузить…", RebootNow).Add("Позже", () => { rebootLater = true; ShowMyPc(); });
-            var broken = homeHealth == null ? null : homeHealth.Where(f => J.S(f, "severity") == "error").Select(f => J.S(f, "title")).ToList();
-            if (healthError != null || (broken != null && broken.Count > 0))
-                yield return new Hint { Glyph = "\uE783", Soft = "WarnSoft", Strong = "Warn", Title = broken == null || broken.Count == 0 ? "Не удалось закончить проверку" : "Не удалось проверить: " + string.Join(", ", broken.Take(2)) + (broken.Count > 2 ? " и ещё " + (broken.Count - 2) : ""),
-                    Text = "Windows не ответила вовремя. На компьютере ничего не изменилось." }
-                    .Add("Повторить проверку", () => { homeHealth = null; healthError = null; homeCheckStarted = false; ShowMyPc(); StartHomeCheck(); }).Add("Подробности", () => navCheck.IsChecked = true);
+            if (healthError != null)
+                yield return CheckAgain(new Hint { Title = "Не удалось закончить проверку", Text = "Windows не ответила вовремя. На компьютере ничего не изменилось." });
             if (drifted.Count > 0) yield return GuardHint();
+        }
+
+        Hint CheckAgain(Hint h)
+        {
+            h.Glyph = "\uE783"; h.Soft = "WarnSoft"; h.Strong = "Warn";
+            return h.Add("Повторить проверку", () => { homeHealth = null; healthError = null; homeCheckStarted = false; ShowMyPc(); StartHomeCheck(); }).Add("Подробности", () => navCheck.IsChecked = true);
+        }
+
+        /// Не ответила только часть проверок. На некоторых ПК так будет всегда, поэтому советы идут раньше, а это последним.
+        IEnumerable<Hint> PartialHints()
+        {
+            var broken = (homeHealth ?? new List<Dictionary<string, object>>()).Where(f => J.S(f, "severity") == "error").Select(f => J.S(f, "title")).ToList();
+            if (broken.Count > 0)
+                yield return CheckAgain(new Hint { Title = "Не удалось проверить: " + string.Join(", ", broken.Take(2)) + (broken.Count > 2 ? " и ещё " + (broken.Count - 2) : ""),
+                    Text = "Windows не дала этих данных. В остальном проблем не нашли, менять ничего не нужно.", Short = "Windows не дала этих данных. Остальное проверили" });
         }
 
         Hint ProblemHint(Dictionary<string, object> f)
@@ -197,7 +209,7 @@ namespace Pckit
             var urgent = UrgentHints().ToList();
             bool checking = homeHealth == null && healthError == null;
             var advice = AdviceHints(last);
-            var all = urgent.Concat(advice).ToList();
+            var all = urgent.Concat(advice).Concat(PartialHints()).ToList();
             if (news.Count > 0) body.Children.Add(NewsCards());
             // пока проверка не закончилась, вывод делать рано; срочное показываем сразу
             var hero = urgent.Count > 0 ? urgent[0] : checking ? null : all.FirstOrDefault() ?? AllGood();
