@@ -42,6 +42,17 @@ $rows = @($scan.Result.actions)
 Check 'на чистой Windows есть рекомендации' (@($rows | Where-Object recommended).Count -ge 4) ((@($rows | Where-Object recommended).id) -join ', ')
 $pick = @($rows | Where-Object { $_.status -in 'notApplied', 'partial' -and $_.risk -eq 'low' -and -not $_.expert -and -not $_.danger -and -not $_.needsSteamClosed })
 $before = Get-Snapshot
+# До создания точки восстановления или применения должна срабатывать защита постоянного хранилища.
+$real = $env:ProgramData
+$unavailable = Join-Path $env:TEMP ('blocked-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($unavailable)
+[IO.File]::WriteAllText((Join-Path $unavailable 'pckit'), 'occupied')
+try {
+    $env:ProgramData = $unavailable
+    $blocked = Invoke-Bridge 'apply' @($pick[0].id)
+    Check 'журнал недоступен — работу не начинали' ($blocked.Error.msg -match 'журнал' -and -not $blocked.Items.Count -and $blocked.Error.code -ne 'restorepoint') $blocked.Error.msg
+    Check 'нет запасного журнала в пакете' (-not (Test-Path -LiteralPath (Join-Path $payload 'state')))
+} finally { $env:ProgramData = $real }
 $first = Invoke-Bridge 'apply' @($pick[0].id)
 if ($first.Error) { Check 'нет точки восстановления: код ошибки и ничего не изменено' ($first.Error.code -eq 'restorepoint' -and -not $first.Items.Count) ($first.Error.msg) }
 $apply = Invoke-Bridge 'apply' @($pick.id) -NoRestorePoint

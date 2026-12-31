@@ -53,13 +53,10 @@ namespace Pckit
                 {
                     if (InstalledRunning()) return false;                     // can't overwrite a running exe: run this copy once
                     Directory.CreateDirectory(Dir);
-                    string tmp = Exe + ".new";
-                    File.Copy(Self, tmp, true);
-                    if (File.Exists(Exe)) File.Delete(Exe);
-                    File.Move(tmp, Exe);
+                    UpdateFiles.Switch(Exe, Self, Hash.Sha256File(Self), null);
                 }
                 Register(fresh || !File.Exists(StartLnk));
-                Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, WorkingDirectory = Dir });
+                Process.Start(new ProcessStartInfo(Exe, args.Contains("/tray") ? "/tray" : "") { UseShellExecute = true, WorkingDirectory = Dir });
                 return true;
             }
             catch (Exception ex)
@@ -158,6 +155,7 @@ namespace Pckit
             try
             {
                 string scripts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), App.DataName);
+                if (!App.Dev) LegacyState.MigrateInstalled(scripts);
                 if (Directory.Exists(scripts)) Directory.Delete(scripts, true);
             }
             catch { }

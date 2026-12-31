@@ -33,8 +33,61 @@ function New-PckitFileBackup {
     param([string]$Path)
     $name = '{0}-{1}-{2}' -f (Get-Date).ToString('yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 6)), (Split-Path -Leaf $Path)
     $dest = Join-Path (Get-PckitBackupDir) $name
-    Copy-Item -LiteralPath $Path -Destination $dest -Force
+    [IO.File]::Copy($Path, $dest, $false)
     return $dest
+}
+
+function Get-PckitGameHash {
+    param([byte[]]$Bytes)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','') }
+    finally { $sha.Dispose() }
+}
+
+# Strict UTF-8 preserves the original BOM and refuses lossy conversion of legacy encodings.
+function Read-PckitGameImage {
+    param([string]$File)
+    if (-not [IO.File]::Exists($File)) { return [pscustomobject]@{ Text=''; Hash=''; Prefix='' } }
+    if ([IO.File]::GetAttributes($File) -band [IO.FileAttributes]::ReparsePoint) { throw 'Файл игры является ссылкой. Изменения остановлены.' }
+    $bytes = [IO.File]::ReadAllBytes($File)
+    $raw = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+    $prefix = ''
+    if ($raw.Length -and $raw[0] -eq [char]0xfeff) { $prefix = [string][char]0xfeff; $raw = $raw.Substring(1) }
+    return [pscustomobject]@{ Text=$raw; Hash=(Get-PckitGameHash $bytes); Prefix=$prefix }
+}
+
+function Complete-PckitGameFile {
+    param([string]$Pending, [string]$File, [string]$BeforeHash)
+    if ((Read-PckitGameImage $File).Hash -ne $BeforeHash) { throw 'Файл изменился. Проверьте изменения и повторите.' }
+    if ($BeforeHash) { [IO.File]::Replace($Pending,$File,[NullString]::Value) }
+    else { [IO.File]::Move($Pending,$File) }
+}
+
+function Write-PckitGameFile {
+    param([string]$File, $Before, [string]$Text, $Journal, [hashtable]$Track)
+    $bytes = [Text.UTF8Encoding]::new($false,$true).GetBytes($Before.Prefix + $Text)
+    $afterHash = Get-PckitGameHash $bytes
+    if ($afterHash -eq $Before.Hash) { return }
+    $pending = Join-Path (Split-Path -Parent $File) ('.nolagi-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $stream = [IO.File]::Open($pending,'CreateNew','Write','None')
+        try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
+        finally { $stream.Dispose() }
+        if ((Read-PckitGameImage $pending).Hash -ne $afterHash) { throw 'Ошибка записи временной копии. Оригинал сохранён.' }
+        $backup = ''
+        if ($Before.Hash) {
+            $backup = New-PckitFileBackup $File
+            if ((Read-PckitGameImage $backup).Hash -ne $Before.Hash) { throw 'Копия не совпадает с исходным файлом. Проверьте файл.' }
+        }
+        if ($Track) {
+            if (-not $Journal) { throw 'Нужен журнал для возврата параметров.' }
+            Add-PckitCs2Tracked -Journal $Journal -File $File -Backup $backup -BeforeHash $Before.Hash -AfterHash $afterHash @Track
+        }
+        Complete-PckitGameFile -Pending $pending -File $File -BeforeHash $Before.Hash
+        if ((Read-PckitGameImage $File).Hash -ne $afterHash) { throw ('Не удалось подтвердить запись. Проверьте файл. Резервная копия: ' + $backup) }
+    } finally {
+        if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
+    }
 }
 
 # текст блока pckit внутри autoexec.cfg
@@ -72,8 +125,10 @@ function Invoke-PckitStepCs2Cfg {
     $file = Join-Path $dir 'autoexec.cfg'
     $lines = @($Step.lines | ForEach-Object { [string]$_ })
     $block = Get-PckitCs2CfgBlock -Lines $lines
-    $exists = Test-Path -LiteralPath $file
-    $old = if ($exists) { [IO.File]::ReadAllText($file) } else { '' }
+    try { $before = Read-PckitGameImage $file }
+    catch { return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 } }
+    $exists = [bool]$before.Hash
+    $old = $before.Text
 
     $cur = Get-PckitCfgBlockLines -Text $old
     if ($cur -and ((@($cur) -join "`n") -eq ((@($lines | ForEach-Object { $_.Trim() } | Where-Object { $_ })) -join "`n"))) {
@@ -85,14 +140,10 @@ function Invoke-PckitStepCs2Cfg {
     }
     try {
         $new = Set-PckitCfgBlockText -Text $old -Block $block
-        # копия на всякий случай; откат же убирает только блок pckit — правки пользователя после этого сохраняются
-        if ($exists) { [void](New-PckitFileBackup -Path $file) }
-        if ($Journal) {
-            $previous = [regex]::Match($old, $script:PckitCfgPattern).Value
-            Add-PckitCs2Tracked -Journal $Journal -Kind 'cfg' -File $file -Created (-not $exists) -Game $game -PreviousBlock $previous
+        $previous = [regex]::Match($old, $script:PckitCfgPattern).Value
+        Write-PckitGameFile -File $file -Before $before -Text $new -Journal $Journal -Track @{
+            Kind='cfg'; Created=(-not $exists); Game=$game; PreviousBlock=$previous; AfterBlock=$block
         }
-        # без BOM: движок Source 2 читает cfg как обычный текст
-        [IO.File]::WriteAllText($file, $new, (New-Object System.Text.UTF8Encoding($false)))
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -239,7 +290,9 @@ function Invoke-PckitStepCs2Launch {
     $file = Get-PckitLocalConfigPath
     if (-not $file) { return [pscustomobject]@{ Status = 'skip'; Message = 'не найден профиль Steam (localconfig.vdf)'; Failed = 0 } }
     $add = @($Step.add | ForEach-Object { [string]$_ })
-    $text = [IO.File]::ReadAllText($file)
+    try { $before = Read-PckitGameImage $file }
+    catch { return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 } }
+    $text = $before.Text
     $tokens = Get-PckitVdfTokens -Text $text
     $block = Find-PckitVdfBlock -Tokens $tokens -Path $script:PckitCs2AppPath
     if (-not $block) { return [pscustomobject]@{ Status = 'skip'; Message = 'CS2 ещё ни разу не запускалась в этом Steam'; Failed = 0 } }
@@ -264,11 +317,9 @@ function Invoke-PckitStepCs2Launch {
             $insert = "`n" + $indent + '"LaunchOptions"' + "`t`t" + (ConvertTo-PckitVdfString $new)
             $out = $text.Substring(0, $open.End) + $insert + $text.Substring($open.End)
         }
-        [void](New-PckitFileBackup -Path $file)
-        # в журнал — только добавленные параметры: откат уберёт их и не вернёт старую копию всего файла Steam
+        # При ручных правках вернём только добавленные параметры.
         $added = @($add | Where-Object { $_.Trim() -and (' ' + $cur.Trim() + ' ') -notlike ('* ' + $_.Trim() + ' *') } | ForEach-Object { $_.Trim() })
-        if ($Journal) { Add-PckitCs2Tracked -Journal $Journal -Kind 'launch' -File $file -Added $added }
-        [IO.File]::WriteAllText($file, $out, (New-Object System.Text.UTF8Encoding($false)))
+        Write-PckitGameFile -File $file -Before $before -Text $out -Journal $Journal -Track @{ Kind='launch'; Added=$added }
         return [pscustomobject]@{ Status = 'ok'; Message = ''; Failed = 0 }
     } catch {
         return [pscustomobject]@{ Status = 'fail'; Message = $_.Exception.Message; Failed = 1 }
@@ -279,6 +330,7 @@ function Test-PckitVerifyCs2Launch {
     param($Verify)
     $lo = $null
     try { $lo = Get-PckitCs2LaunchOptions } catch { }
+    if (-not $lo -and (Test-PckitSteamChoiceRequired)) { return [pscustomobject]@{ Ok = $false; Detail = 'выберите аккаунт Steam при применении'; NotApplicable = $false } }
     if (-not $lo) { return [pscustomobject]@{ Ok = $false; Detail = 'нет профиля Steam'; NotApplicable = $true } }
     if (-not $lo.Found) { return [pscustomobject]@{ Ok = $false; Detail = 'CS2 не запускалась'; NotApplicable = $true } }
     $missing = @(@($Verify.add) | Where-Object { (' ' + $lo.Value + ' ') -notlike ('* ' + ([string]$_).Trim() + ' *') })
@@ -289,7 +341,8 @@ function Test-PckitVerifyCs2Launch {
 # ---------- журнал CS2 (journal.cs2): откат убирает только то, что добавил pckit ----------
 
 function Add-PckitCs2Tracked {
-    param($Journal, [string]$Kind, [string]$File, [bool]$Created = $false, [string[]]$Added = @(), [string]$Game = '', [string]$PreviousBlock = '')
+    param($Journal, [string]$Kind, [string]$File, [bool]$Created = $false, [string[]]$Added = @(), [string]$Game = '', [string]$PreviousBlock = '',
+          [string]$Backup, [string]$BeforeHash, [string]$AfterHash, [string]$AfterBlock)
     if (-not $Journal.Contains('cs2')) { $Journal.cs2 = New-Object System.Collections.ArrayList }
     if ($Kind -eq 'launch' -and -not @($Added).Count) { return }
     Add-PckitJournalEntry -Journal $Journal -Kind cs2 -Entry ([pscustomobject]@{
@@ -299,6 +352,10 @@ function Add-PckitCs2Tracked {
             added   = @($Added)
             game    = $Game
             previousBlock = $PreviousBlock
+            afterBlock = $AfterBlock
+            backup = $Backup
+            beforeHash = $BeforeHash
+            afterHash = $AfterHash
             at      = (Get-Date).ToString('s')
         })
 }
@@ -306,6 +363,7 @@ function Add-PckitCs2Tracked {
 function Get-PckitCs2EntryTitle {
     param($Entry)
     if ([string]$Entry.kind -eq 'launch') { return ('параметры запуска CS2: убрать {0}' -f ((@($Entry.added)) -join ' ')) }
+    if ([string]$Entry.act -eq 'legacy.dota') { return 'Dota 2: вернуть прежний блок в autoexec.cfg' }
     if ([string]$Entry.game -eq 'dota') { return 'autoexec.cfg Dota 2: убрать блок Nolagi' }
     return 'autoexec.cfg: убрать блок Nolagi'
 }
@@ -330,12 +388,14 @@ function Remove-PckitCfgBlockText {
 
 
 # 1.5.1: настройку «Dota 2: autoexec со счётчиком fps» убрали — красный счётчик fps (cl_showfps 1) мешал в игре.
-# У тех, кто её уже включил, блок Nolagi в autoexec.cfg Dota 2 убирается сам при запуске программы.
+# Удалять только по отдельному запросу пользователя.
 function Remove-PckitDotaFpsCounter {
+    param([switch]$CheckOnly)
     $j = Read-PckitJournal
     $has = $false
     foreach ($e in @($j.cs2)) { if ($e -and [string]$e.act -eq 'dota.autoexec') { $has = $true } }
     if ($has) {
+        if ($CheckOnly) { return $true }
         $r = Restore-PckitJournal -Journal $j -Run -ActionId 'dota.autoexec'
         return [bool]($r.Ok -gt 0)
     }
@@ -344,11 +404,18 @@ function Remove-PckitDotaFpsCounter {
     if (-not $dir) { return $false }
     $file = Join-Path $dir 'autoexec.cfg'
     if (-not (Test-Path -LiteralPath $file)) { return $false }
-    $text = [IO.File]::ReadAllText($file)
+    $before = Read-PckitGameImage $file
+    $text = $before.Text
     $lines = Get-PckitCfgBlockLines -Text $text
     if (-not $lines -or -not (@($lines) -contains 'cl_showfps 1')) { return $false }
-    [void](New-PckitFileBackup -Path $file)
-    [IO.File]::WriteAllText($file, (Remove-PckitCfgBlockText -Text $text), (New-Object System.Text.UTF8Encoding($false)))
+    if ($CheckOnly) { return $true }
+    $act = $script:PckitCurrentAct
+    try {
+        $script:PckitCurrentAct = 'legacy.dota'
+        Write-PckitGameFile -File $file -Before $before -Text (Remove-PckitCfgBlockText -Text $text) -Journal $j -Track @{
+            Kind='cfg'; Game='dota'; PreviousBlock=[regex]::Match($text,$script:PckitCfgPattern).Value
+        }
+    } finally { $script:PckitCurrentAct = $act }
     return $true
 }
 
@@ -358,21 +425,32 @@ function Restore-PckitCs2Entry {
     $file = [string]$Entry.file
     try {
         if (-not $file -or -not (Test-Path -LiteralPath $file)) { return [pscustomobject]@{ Status = 'skip'; Message = 'файла уже нет' } }
-        $text = [IO.File]::ReadAllText($file)
-        $enc = New-Object System.Text.UTF8Encoding($false)
+        $before = Read-PckitGameImage $file
+        $text = $before.Text
+        if ([string]$Entry.kind -eq 'launch' -and @(Get-Process -Name 'steam' -ErrorAction SilentlyContinue).Count) {
+            return [pscustomobject]@{ Status = 'fail'; Message = 'закройте Steam (значок у часов → Выход) и повторите' }
+        }
+        # Только при полном совпадении можно вернуть оригинал байт в байт.
+        if ($Entry.afterHash -eq $before.Hash -and $Entry.backup -and [IO.File]::Exists([string]$Entry.backup)) {
+            $original = Read-PckitGameImage ([string]$Entry.backup)
+            if ($original.Hash -ne $Entry.beforeHash) { throw 'Копия повреждена. Исходный файл не меняли.' }
+            Write-PckitGameFile -File $file -Before $before -Text $original.Text
+            return [pscustomobject]@{ Status = 'ok'; Message = '' }
+        }
 
         if ([string]$Entry.kind -eq 'cfg') {
             $new = if ($Entry.previousBlock) { Set-PckitCfgBlockText -Text $text -Block ([string]$Entry.previousBlock) }
             else { Remove-PckitCfgBlockText -Text $text }
-            if ($Entry.created -and -not $new.Trim()) { Remove-Item -LiteralPath $file -Force; return [pscustomobject]@{ Status = 'ok'; Message = 'файл удалён (его создал pckit)' } }
-            if ($new -ne $text) { [IO.File]::WriteAllText($file, $new, $enc) }
+            if ($Entry.created -and -not $new.Trim() -and (-not $Entry.afterHash -or $Entry.afterHash -eq $before.Hash)) {
+                if ((Read-PckitGameImage $file).Hash -ne $before.Hash) { throw 'Файл изменился. Повторите возврат.' }
+                [IO.File]::Delete($file)
+                if ([IO.File]::Exists($file)) { throw 'Не удалось вернуть прежнее состояние.' }
+                return [pscustomobject]@{ Status = 'ok'; Message = 'файл удалён (его создала Nolagi)' }
+            }
+            if ($new -cne $text) { Write-PckitGameFile -File $file -Before $before -Text $new }
             return [pscustomobject]@{ Status = 'ok'; Message = '' }
         }
 
-        # localconfig.vdf: Steam держит его в памяти и перезапишет при выходе — менять только при закрытом Steam
-        if (@(Get-Process -Name 'steam' -ErrorAction SilentlyContinue).Count) {
-            return [pscustomobject]@{ Status = 'fail'; Message = 'закройте Steam (значок у часов → Выход) и отмените ещё раз' }
-        }
         $tokens = Get-PckitVdfTokens -Text $text
         $block = Find-PckitVdfBlock -Tokens $tokens -Path $script:PckitCs2AppPath
         if (-not $block) { return [pscustomobject]@{ Status = 'skip'; Message = 'CS2 нет в профиле Steam' } }
@@ -381,7 +459,7 @@ function Restore-PckitCs2Entry {
         $new = Remove-PckitLaunchOptions -Current $valTok.Value -Remove @($Entry.added)
         if ($new -ne $valTok.Value) {
             $out = $text.Substring(0, $valTok.Start) + (ConvertTo-PckitVdfString $new) + $text.Substring($valTok.End)
-            [IO.File]::WriteAllText($file, $out, $enc)
+            Write-PckitGameFile -File $file -Before $before -Text $out
         }
         return [pscustomobject]@{ Status = 'ok'; Message = '' }
     } catch {

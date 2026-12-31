@@ -4,7 +4,7 @@
 
 function New-PckitFinding {
     param(
-        [ValidateSet('bad', 'warn', 'info', 'ok')][string]$Severity,
+        [ValidateSet('bad', 'warn', 'info', 'ok', 'error', 'unknown')][string]$Severity,
         [string]$Title,
         [string]$Detail,
         [string]$FixAction = '',
@@ -13,6 +13,7 @@ function New-PckitFinding {
     )
     return [pscustomobject]@{
         Severity  = $Severity
+        Outcome   = $(if ($Severity -in 'warn','bad') { 'issue' } elseif ($Severity -eq 'info') { 'unknown' } else { $Severity })
         Title     = $Title
         Detail    = $Detail
         FixAction = $FixAction
@@ -67,13 +68,14 @@ function Get-PckitMachineSummary {
     } catch { $summary.Os = 'не определено' }
 
     try {
-        $sys = Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1)) -ErrorAction SilentlyContinue
-        if ($sys) {
+        $summary.DiskFreePercent = $null
+        $sys = Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1)) -ErrorAction Stop
+        if ($sys -and $null -ne $sys.Free -and $null -ne $sys.Used -and ($sys.Free + $sys.Used) -gt 0) {
             $summary.Disk = ('{0}: свободно {1:N1} ГБ из {2:N0} ГБ' -f $env:SystemDrive.Substring(0, 1),
                 ($sys.Free / 1GB), (($sys.Free + $sys.Used) / 1GB))
             $summary.DiskFreePercent = [math]::Round(($sys.Free / ($sys.Free + $sys.Used)) * 100, 1)
         }
-    } catch { $summary.Disk = 'не определено'; $summary.DiskFreePercent = 100 }
+    } catch { $summary.Disk = 'не определено'; $summary.DiskFreePercent = $null; $summary.DiskError = $true }
 
     return [pscustomobject]$summary
 }
@@ -105,6 +107,7 @@ function Get-PckitResizableBar {
 # Возвращает { Disks = [ { Name, Health, Operational, MediaType, SizeGb, Wear, Temp, ReadErrors } ], PredictFailure = $bool }
 function Get-PckitDiskHealthData {
     $disks = New-Object System.Collections.ArrayList
+    $failed = $false
     $predict = $false
     try {
         foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) {
@@ -127,12 +130,12 @@ function Get-PckitDiskHealthData {
                     ReadErrors  = $rerr
                 })
         }
-    } catch { $disks.Clear() }
+    } catch { $failed = $true }
     try {
         $fp = @(Get-CimInstance -Namespace 'root\wmi' -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop)
         if (@($fp | Where-Object { $_.PredictFailure }).Count -gt 0) { $predict = $true }
     } catch { $predict = $false }
-    return [pscustomobject]@{ Disks = $disks.ToArray(); PredictFailure = $predict }
+    return [pscustomobject]@{ Failed = $failed; Disks = $disks.ToArray(); PredictFailure = $predict }
 }
 
 # ---- Здоровье дисков: выводы по собранным данным (чистая функция, без обращения к системе)
@@ -141,9 +144,12 @@ function Get-PckitDiskHealthFindings {
 
     $out = New-Object System.Collections.ArrayList
     try {
-        if (-not $Data) { return @() }
-        $disks = @($Data.Disks)
-        if ($disks.Count -eq 0 -and -not $Data.PredictFailure) { return @() }
+        $disks = @($Data.Disks | Where-Object { $_ })
+        if ($Data.Failed) { [void]$out.Add((New-PckitFinding -Severity error -Title 'Состояние дисков' -Hint 'Повторите проверку.')) }
+        elseif (-not $disks.Count -and -not $Data.PredictFailure) { return New-PckitFinding -Severity unknown -Title 'Состояние дисков' }
+        elseif (@($disks | Where-Object { $_.Health -notin 'Healthy','Warning','Unhealthy' }).Count) {
+            [void]$out.Add((New-PckitFinding -Severity unknown -Title 'Не все диски сообщили о своём состоянии'))
+        }
         $advice = 'Сохраните важные файлы (сделайте копию на другой диск или в облако) и замените диск, пока он не отказал.'
         $problems = 0
         $badNames = New-Object System.Collections.ArrayList
@@ -183,12 +189,24 @@ function Get-PckitDiskHealthFindings {
                         -Detail 'SMART предсказывает скорый отказ одного из дисков.' -Hint $advice))
         }
 
-        if ($problems -eq 0 -and $disks.Count -gt 0) {
+        if (-not $out.Count -and $problems -eq 0 -and $disks.Count -gt 0) {
             [void]$out.Add((New-PckitFinding -Severity 'ok' -Title 'Диски исправны (SMART)' `
                         -Detail ('проверено дисков: {0}' -f $disks.Count)))
         }
-    } catch { return @() }
+    } catch { [void]$out.Add((New-PckitFinding -Severity error -Title 'Состояние дисков')) }
     return $out.ToArray()
+}
+
+function Get-PckitPlanFinding {
+    param([string]$Plan)
+    switch (Get-PckitPlanKind $Plan) {
+        'performance' { return New-PckitFinding -Severity ok -Title 'Включена производительная схема питания' }
+        'unknown' { return New-PckitFinding -Severity unknown -Title 'Активная схема питания' }
+        'custom' { return New-PckitFinding -Severity unknown -Title 'Своя схема питания' -Detail 'Не знаем, как она влияет на производительность.' }
+        'balanced' { $name = 'Сбалансированная' }
+        'saving' { $name = 'Экономия энергии' }
+    }
+    return New-PckitFinding -Severity warn -Title "Схема питания «$name»" -FixAction 'power.plan' -Detail 'Может ограничивать частоту процессора. Высокая производительность расходует больше энергии.'
 }
 
 function Get-PckitHealthReport {
@@ -197,6 +215,14 @@ function Get-PckitHealthReport {
     $findings = New-Object System.Collections.ArrayList
     $machine = Get-PckitMachineSummary
 
+    foreach ($part in @('Cpu','Ram','Gpu','Os')) {
+        if ($machine.$part -eq 'не определено') {
+            $title = @{ Cpu='Процессор'; Ram='Память'; Gpu='Видеокарта'; Os='Версия Windows' }[$part]
+            [void]$findings.Add((New-PckitFinding -Severity error -Title $title))
+        }
+    }
+    if (-not $machine.GpuDriverDate) { [void]$findings.Add((New-PckitFinding -Severity unknown -Title 'Возраст драйвера видеокарты')) }
+    if (-not $machine.RamChannels -and $machine.RamModules -ne 1) { [void]$findings.Add((New-PckitFinding -Severity unknown -Title 'Каналы памяти')) }
     # ---- RAM: каналы
     $chanKnown = ($machine.RamChannels -and $machine.RamChannels.Count -ge 1 -and $machine.RamModules -gt 1)
     if ($chanKnown) {
@@ -242,13 +268,17 @@ function Get-PckitHealthReport {
         }
         elseif ($rebar.Supported) {
             [void]$findings.Add((New-PckitFinding -Severity 'warn' -Title 'Resizable BAR выключен' `
-                        -Detail ('{0} умеет Resizable BAR, но процессор видит только {1} МБ её памяти. В части новых игр это минус 5–15% fps.' -f $rebar.Gpu, $rebar.Bar1Mb) `
+                        -Detail ('{0} умеет Resizable BAR, но процессор видит только {1} МБ её памяти.' -f $rebar.Gpu, $rebar.Bar1Mb) `
                         -Hint 'Включается в BIOS материнской платы: «Above 4G Decoding» и «Re-Size BAR Support» (у AMD — «Smart Access Memory»), CSM должен быть выключен. Nolagi сам BIOS не меняет.'))
         }
     }
 
     # ---- Диск
-    if ($machine.DiskFreePercent -lt 10) {
+    if ($null -eq $machine.DiskFreePercent) {
+        $state = if ($machine.DiskError) { 'error' } else { 'unknown' }
+        [void]$findings.Add((New-PckitFinding -Severity $state -Title 'Свободное место на системном диске' -Hint 'Повторите проверку.'))
+    }
+    elseif ($machine.DiskFreePercent -lt 10) {
         [void]$findings.Add((New-PckitFinding -Severity 'bad' -Title ('Мало места на диске {0} свободно {1}%' -f $env:SystemDrive, $machine.DiskFreePercent) `
                     -Detail 'При заполнении ниже 10% Windows и игры начинают тормозить: файл подкачки и кэш некуда писать.' `
                     -Hint 'Освободите место: временные файлы, кэш обновлений, старые игры.' -Link 'pckit:clean'))
@@ -265,23 +295,10 @@ function Get-PckitHealthReport {
     # ---- Здоровье дисков (SMART)
     try {
         foreach ($f in @(Get-PckitDiskHealthFindings -Data (Get-PckitDiskHealthData))) { if ($f) { [void]$findings.Add($f) } }
-    } catch { }
+    } catch { [void]$findings.Add((New-PckitFinding -Severity error -Title 'Состояние дисков')) }
 
-    # ---- Питание
-    $balanced = '381b4222-f694-41f0-9685-ff5bb260df2e'
-    $activePlan = $null
-    try {
-        $out = Invoke-PckitNative { & powercfg /getactivescheme }
-        if ($out -match '([0-9a-fA-F-]{36})') { $activePlan = $matches[1] }
-    } catch { }
-    if ($activePlan -eq $balanced) {
-        [void]$findings.Add((New-PckitFinding -Severity 'warn' -Title 'Схема питания «Сбалансированная»' `
-                    -Detail 'Windows экономит частоты процессора, из-за этого бывают просадки кадров.' `
-                    -FixAction 'power.plan' -Hint 'Включите «Максимальная производительность».'))
-    }
-    elseif ($activePlan) {
-        [void]$findings.Add((New-PckitFinding -Severity 'ok' -Title 'Схема питания не экономит частоты' -Detail 'Включена не «Сбалансированная», а схема для производительности или ваша собственная.'))
-    }
+    try { [void]$findings.Add((Get-PckitPlanFinding (Get-PckitActivePowerPlan))) }
+    catch { [void]$findings.Add((New-PckitFinding -Severity error -Title 'Схема питания')) }
 
     # ---- Game DVR / ускорение мыши / MMCSS / Power Throttling (через действия)
     $known = @{}
@@ -314,7 +331,7 @@ function Get-PckitHealthReport {
 
     # ---- умные советы по железу и настройкам CS2
     if (Get-Command Get-PckitSmartFindings -ErrorAction SilentlyContinue) {
-        try { foreach ($sf in @(Get-PckitSmartFindings)) { [void]$findings.Add($sf) } } catch { }
+        try { foreach ($sf in @(Get-PckitSmartFindings)) { [void]$findings.Add($sf) } } catch { [void]$findings.Add((New-PckitFinding -Severity error -Title 'Экран и игры')) }
     }
 
     # ---- старые версии драйверов в хранилище Windows
@@ -347,7 +364,7 @@ function Get-PckitHealthReport {
             else {
                 [void]$findings.Add((New-PckitFinding -Severity 'ok' -Title ('Драйвер видеокарты не старый: {0:N0} дн.' -f $age) -Detail $machine.Gpu))
             }
-        } catch { }
+        } catch { [void]$findings.Add((New-PckitFinding -Severity error -Title 'Возраст драйвера видеокарты')) }
     }
 
     # ---- Незавершённая перезагрузка

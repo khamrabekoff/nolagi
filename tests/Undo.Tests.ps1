@@ -267,8 +267,12 @@ try {
         else { New-Item -ItemType SymbolicLink -Path (Join-Path $cache 'sub\link') -Target $important | Out-Null }
         $linked = $true
     } catch { }
-    $rm = Remove-PckitTreeContent -Path $cache
-    Assert-That 'чистка: содержимое удалено' (-not @(Get-ChildItem -LiteralPath $cache -Force).Count) (@(Get-ChildItem -LiteralPath $cache -Force -Recurse | ForEach-Object { $_.FullName }) -join '; ')
+    $cacheTarget = [pscustomobject]@{ Id = 'cache.test'; Kind = 'dir'; Paths = @($cache) }
+    $preview = Get-PckitCleanSize $cacheTarget
+    $rm = Invoke-PckitClean -Targets @($cacheTarget) -Run -PreviewToken $preview.Token
+    Assert-That 'чистка: удалены только два файла' ($rm.Results[0].Deleted -eq 2)
+    Assert-That 'чистка: обычные файлы удалены' (-not (Test-Path -LiteralPath (Join-Path $cache 'a.tmp')) -and -not (Test-Path -LiteralPath (Join-Path $cache 'sub\deeper\b.tmp')))
+    if ($linked) { Assert-That 'чистка: сама ссылка тоже цела' (Test-Path -LiteralPath (Join-Path $cache 'sub\link')) }
     if ($linked) { Assert-That 'чистка: файлы по вложенной ссылке целы' (Test-Path -LiteralPath (Join-Path $important 'doc.txt')) }
 
     # исключения с путём (рецепт Telegram: user_data\cache)

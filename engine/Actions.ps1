@@ -53,6 +53,15 @@ function Test-PckitRegMatch {
     return ($State.Value -isnot [array] -and [string]$State.Value -ceq [string]$Expected)
 }
 
+function Get-PckitPlanKind {
+    param([string]$Plan)
+    if (-not $Plan) { return 'unknown' }
+    if ($Plan -in $script:PckitPerformancePowerPlans) { return 'performance' }
+    if ($Plan -eq '381b4222-f694-41f0-9685-ff5bb260df2e') { return 'balanced' }
+    if ($Plan -eq 'a1841308-3541-4fab-bc81-f71556f20b4a') { return 'saving' }
+    return 'custom'
+}
+
 function Get-PckitActivePowerPlan {
     $out = Invoke-PckitNative { & powercfg /getactivescheme }
     if ($LASTEXITCODE -eq 0 -and ($out -join "`n") -match '\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b') { return $matches[1] }
@@ -205,6 +214,7 @@ function Get-PckitTaskByPath {
 # 2.2.1: «Быстрее меню и проводник» заодно выключала уведомления всех программ из трея (EnableBalloonTips = 0), и в описании об этом
 # не говорилось. Шаг убран; у тех, кто настройку включил, возвращаем именно это значение по записи в журнале. Остальное не трогаем.
 function Repair-PckitBalloonTips {
+    param([switch]$CheckOnly)
     $j = Read-PckitJournal
     $mine = @($j.registry | Where-Object { $_ -and [string]$_.act -eq 'explorer.snappy' -and [string]$_.name -eq 'EnableBalloonTips' })
     if (-not $mine.Count) { return $false }
@@ -219,9 +229,11 @@ function Repair-PckitBalloonTips {
     $fixed = $false
     # меняем, только если там всё ещё наш ноль; первая запись хранит то, что было до Nolagi
     if ((Test-PckitRegValue -Path $path -Name 'EnableBalloonTips') -and [int](Get-ItemProperty -LiteralPath $path).EnableBalloonTips -eq 0) {
+        if ($CheckOnly) { return (-not $first.existed -or [int]$first.value -ne 0) }
         if (-not $first.existed) { Remove-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips'; $fixed = $true }
         elseif ([int]$first.value -ne 0) { Set-PckitRegValueRaw -Path $path -Name 'EnableBalloonTips' -Value ([int]$first.value) -Type 'DWord'; $fixed = $true }
     }
+    if ($CheckOnly) { return $false }
     # повторные включения записали как «было» уже наш ноль: откат последней партии не должен его вернуть
     foreach ($e in $mine) { $e.existed = $first.existed; $e.type = $first.type; $e.value = $first.value }
     $first | Add-Member -NotePropertyName tipsFor -NotePropertyValue ((@([string]$first.tipsFor -split ';') + $me | Where-Object { $_ }) -join ';') -Force
@@ -390,11 +402,15 @@ function Test-PckitActionState {
             }
             'powerplan' {
                 $active = Get-PckitActivePowerPlan
-                $ok = $active -in $script:PckitPerformancePowerPlans
+                $kind = Get-PckitPlanKind $active
+                $ok = $kind -eq 'performance'
+                $available = $kind -ne 'unknown'
                 $detail = if ($active -eq $script:PckitPerformancePowerPlans[0]) { 'Максимальная производительность' }
                 elseif ($active -eq $script:PckitPerformancePowerPlans[1]) { 'Высокая производительность' }
                 elseif ($active -eq $script:PckitPerformancePowerPlans[2]) { 'Максимальная производительность (копия Nolagi)' }
-                elseif ($active) { 'включена другая схема питания' }
+                elseif ($kind -eq 'saving') { 'Экономия энергии' }
+                elseif ($kind -eq 'balanced') { 'Сбалансированная' }
+                elseif ($active) { 'Собственная схема питания' }
                 else { 'активная схема не определена' }
             }
             'service' {

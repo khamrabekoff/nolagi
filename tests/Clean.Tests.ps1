@@ -93,10 +93,12 @@ try {
     $filesT = [pscustomobject]@{ Id = 't.files'; Title = 't'; What = 'w'; Paths = @((Join-Path $base 'Explorer')); Risk = 'low'; Admin = $false; Kind = 'files'; Note = ''; Patterns = @('thumbcache_*.db', 'iconcache_*.db'); Link = '' }
     $infoT = [pscustomobject]@{ Id = 't.info'; Title = 't'; What = 'w'; Paths = @((Join-Path $base 'Info')); Risk = 'medium'; Admin = $true; Kind = 'info'; Note = ''; Patterns = @(); Link = 'ms-settings:storagepolicies' }
 
+    Start-Sleep -Milliseconds 100   # подтверждается то, что было на диске до просмотра
     $sz = Get-PckitCleanSize -Target $filesT
     Check "files: размер считает только совпавшие (2 файла)" ($sz.Files -eq 2) ('Files=' + $sz.Files)
 
-    $r = Invoke-PckitClean -Targets @($chromeT, $filesT, $infoT) -Run
+    $confirmed = @{ 't.chrome' = (Get-PckitCleanSize $chromeT).Token; 't.files' = $sz.Token }
+    $r = Invoke-PckitClean -Targets @($chromeT, $filesT, $infoT) -Run -PreviewMap $confirmed
     $st = @{}; foreach ($x in $r.Results) { $st[$x.Target.Id] = $x }
     Check 'Run: chromium ok' ($st['t.chrome'].Status -eq 'ok')
     Check 'Run: files ok' ($st['t.files'].Status -eq 'ok' -and $st['t.files'].Deleted -eq 2)

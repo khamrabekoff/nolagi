@@ -92,23 +92,26 @@ namespace Pckit
             object cd = J.Get(bench, "condebug");
             if (!(cd is bool) || !(bool)cd)
             {
-                var t = T(cd == null
+                bool choose = J.B(bench, "chooseAccount");
+                var t = T(choose ? "Найдено несколько профилей Steam. Вы сможете выбрать, для какого включить запись консоли CS2." : cd == null
                     ? "Сначала запустите CS2 хотя бы раз через Steam — тогда Nolagi сможет включить запись консоли."
                     : "Чтобы Nolagi сам забирал результат, включите запись консоли CS2 (параметр запуска -condebug, на FPS не влияет). Если Steam открыт, Nolagi предложит закрыть его и потом запустит снова.", 13.5, "Mut");
                 t.Margin = new Thickness(0, 6, 0, 12);
                 c.Children.Add(t);
-                if (cd != null)
+                if (cd != null || choose)
                 {
                     var on = Btn("Включить запись консоли", "Primary");
                     on.HorizontalAlignment = HorizontalAlignment.Left;
                     on.Click += async (s, e) =>
                     {
                         on.IsEnabled = false;
+                        string steamArg = await ChooseSteamAccount();
+                        if (steamArg == null) { on.IsEnabled = true; return; }
                         await WithSteamClosed(true, async () =>
                         {
                             try
                             {
-                                var r = await Bridge.Run("bench-enable", null, null);
+                                var r = await Bridge.Run("bench-enable" + steamArg, null, null);
                                 fpsStatus["bench"] = J.O(r, "bench");
                                 if (J.S(r, "warn").Length > 0) fpsError = J.S(r, "warn");
                             }

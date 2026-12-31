@@ -85,7 +85,9 @@ try {
 
     # 4. чистка (всё безопасное + старые драйверы)
     $ct = @(Get-PckitCleanTargets | Where-Object { $_.Risk -eq 'low' -and $_.Kind -notin 'dism', 'info' })
-    $cr = Invoke-PckitClean -Targets $ct -Run
+    $tokens = @{}
+    foreach ($s in @(Get-PckitCleanSizes $ct)) { if ($s.Token) { $tokens[$s.Target.Id] = $s.Token } }
+    $cr = Invoke-PckitClean -Targets @($ct | Where-Object { $tokens.ContainsKey($_.Id) }) -Run -PreviewMap $tokens
     Check 'чистка без падений' ($null -ne $cr)
     foreach ($x in @($cr.Results)) { if ($x.Status -eq 'fail') { Say ('  чистка: {0}: {1}' -f $x.Target.Title, $x.Message) } }
     Say ('чистка: освобождено {0} МБ' -f $cr.FreedMb)

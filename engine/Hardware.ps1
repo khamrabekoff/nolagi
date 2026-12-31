@@ -150,23 +150,58 @@ function Get-PckitSteamPath {
     return $null
 }
 
-# последний вошедший пользователь Steam (папка userdata\<id>)
-function Get-PckitSteamUserDir {
+# Сравнение времени изменения userdata ненадёжно. Фиксируем выбор до закрытия Steam.
+function Get-PckitActiveSteamAccount {
+    try {
+        if (-not (Get-Process -Name steam -ErrorAction SilentlyContinue)) { return '' }
+        $id = [string](Get-ItemProperty 'HKCU:\Software\Valve\Steam\ActiveProcess' -ErrorAction Stop).ActiveUser
+        if ($id -match '^[1-9][0-9]{0,9}$') { return $id }
+    } catch { }
+    return ''
+}
+
+function Get-PckitSteamAccounts {
     $steam = Get-PckitSteamPath
-    if (-not $steam) { return $null }
+    if (-not $steam) { return }
     $root = Join-Path $steam 'userdata'
-    if (-not (Test-Path -LiteralPath $root)) { return $null }
-    $active = $null
-    try { $active = [string](Get-ItemProperty 'HKCU:\Software\Valve\Steam\ActiveProcess' -ErrorAction Stop).ActiveUser } catch { }
-    if ($active -and $active -ne '0') {
-        $dir = Join-Path $root $active
-        if (Test-Path -LiteralPath $dir) { return $dir }
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction Stop | Sort-Object Name)) {
+        if ($dir.Name -notmatch '^[1-9][0-9]{0,9}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $cfg = Join-Path $dir.FullName 'config'
+        $file = Join-Path $cfg 'localconfig.vdf'
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        if (([IO.File]::GetAttributes($cfg) -bor [IO.File]::GetAttributes($file)) -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $label = 'Steam ID ' + $dir.Name
+        # Отображаемое имя используется только в локальном диалоге.
+        if ($Cmd -eq 'steam-accounts') {
+            try {
+                $tokens = Get-PckitVdfTokens -Text ([IO.File]::ReadAllText($file))
+                $block = Find-PckitVdfBlock -Tokens $tokens -Path @('UserLocalConfigStore','friends')
+                if ($block) {
+                    $name = [string](Find-PckitVdfValue -Tokens $tokens -Block $block -Key 'PersonaName').Value
+                    $name = ($name -replace '[\p{Cc}\p{Cf}]','').Trim()
+                    if ($name) { $label = $name.Substring(0,[math]::Min(40,$name.Length)) + ' · ' + $label }
+                }
+            } catch { }
+        }
+        [pscustomobject]@{ Id = $dir.Name; Label = $label; Path = $dir.FullName }
     }
-    $dirs = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ne '0' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'config\localconfig.vdf')) } |
-            Sort-Object { (Get-Item -LiteralPath (Join-Path $_.FullName 'config\localconfig.vdf')).LastWriteTime } -Descending)
-    if ($dirs.Count) { return $dirs[0].FullName }
+}
+
+function Get-PckitSteamUserDir {
+    $accounts = @(Get-PckitSteamAccounts)
+    $id = [string]$script:PckitSteamAccount
+    if (-not $id) { $id = Get-PckitActiveSteamAccount }
+    if ($id) {
+        foreach ($a in $accounts) { if ($a.Id -eq $id) { return $a.Path } }
+        return $null
+    }
+    if ($accounts.Count -eq 1) { return $accounts[0].Path }
     return $null
+}
+
+function Test-PckitSteamChoiceRequired {
+    return (-not $script:PckitSteamAccount -and @(Get-PckitSteamAccounts).Count -gt 1 -and -not (Get-PckitSteamUserDir))
 }
 
 # видеонастройки CS2 из cs2_video.txt: { Fullscreen, VSync, LowLatency, RefreshHz, Width, Height }

@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory)][string]$Cmd,
     [string]$IdsFile = '',
     [string]$Root = '',
+    [ValidatePattern('^([1-9][0-9]{0,9})?$')][string]$SteamAccount = '',
     [switch]$NoRestorePoint   # пользователь сам согласился применить без точки восстановления Windows
 )
 
@@ -28,6 +29,7 @@ function Get-IdList {
 try {
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root 'engine') -Filter *.ps1) { . $f.FullName }
     $dataDir = Join-Path $Root 'data'
+    $script:PckitSteamAccount = $SteamAccount
 
     function Get-HwPayload($hw) {
         return [pscustomobject]@{
@@ -59,6 +61,7 @@ try {
         return [pscustomobject]@{
             cs2       = [bool](Find-PckitCs2)
             condebug  = (Test-PckitCs2Condebug)
+            chooseAccount = (Test-PckitSteamChoiceRequired)
             newCount  = $new.Count
             latest    = $last.Latest
             previous  = $last.Previous
@@ -122,35 +125,42 @@ try {
     }
 
     # команды, которые пишут журнал отката, — строго по одной: иначе две копии моста затрут записи друг друга
-    if ($Cmd -in 'apply', 'undo', 'undoall', 'startup-off', 'startup-on', 'bench-enable', 'dns-set', 'prio-set', 'prio-unset') {
-        $journalLock = New-Object System.Threading.Mutex($false, 'Local\NolagiJournal')
-        try { [void]$journalLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
+    if ($Cmd -in 'repair-legacy', 'clean', 'apps-remove', 'repair-system', 'repair-network', 'bios-restart', 'apply', 'undo', 'undoall', 'startup-off', 'startup-on', 'bench-enable', 'dns-set', 'prio-set', 'prio-unset') {
+        $journalLock = New-Object System.Threading.Mutex($false, 'Global\NolagiJournal')
+        try { if (-not $journalLock.WaitOne(30000)) { throw 'Журнал занят. Закройте другую копию Nolagi и повторите.' } }
+        catch [System.Threading.AbandonedMutexException] { }
+        # До любых изменений, включая создание точки восстановления.
+        [void](Read-PckitJournal)
     }
     $script:PckitWriteJournalBeforeChange = $Cmd -in 'startup-off', 'startup-on', 'dns-set', 'prio-set', 'prio-unset'
 
+    function Test-PckitLegacyChanges {
+        return @{
+            dota = [bool](Remove-PckitDotaFpsCounter -CheckOnly)
+            tips = [bool](Repair-PckitBalloonTips -CheckOnly)
+        }
+    }
+
     switch ($Cmd) {
+        'repair-legacy' {
+            $choice = @(Get-IdList)
+            $available = Test-PckitLegacyChanges
+            $fixed = $false
+            if ($choice.Count -eq 1 -and $choice[0] -eq 'tips' -and $available.tips) { $fixed = [bool](Repair-PckitBalloonTips) }
+            if ($choice.Count -eq 1 -and $choice[0] -eq 'dota' -and $available.dota) { $fixed = [bool](Remove-PckitDotaFpsCounter) }
+            Out-Msg @{ t = 'result'; fixed = $fixed; legacy = (Test-PckitLegacyChanges); undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+        }
         'scan' {
             Out-Msg @{ t = 'step'; key = 'cpu'; text = 'Процессор и память' }
             $hw = Get-PckitHardwareProfile
             Out-Msg @{ t = 'step'; key = 'gpu'; text = 'Видеокарта и драйвер' }
             Out-Msg @{ t = 'step'; key = 'disk'; text = 'Диски и сеть' }
             Out-Msg @{ t = 'step'; key = 'cs2'; text = 'Steam, CS2 и Dota 2' }
-            $tipsFixed = $false
-            # 1.5.1: убрать красный счётчик fps в Dota 2 у тех, кто включал прежнюю настройку
-            try {
-                $dl = New-Object System.Threading.Mutex($false, 'Local\NolagiJournal')
-                try { [void]$dl.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
-                try {
-                    try { [void](Remove-PckitDotaFpsCounter) } catch { }
-                    # 2.2.1: вернуть уведомления из трея, которые выключала прежняя «Быстрее меню и проводник»
-                    try { if (Test-PckitAdmin) { $tipsFixed = [bool](Repair-PckitBalloonTips) } } catch { }
-                } finally { $dl.ReleaseMutex(); $dl.Dispose() }
-            } catch { }
             $actions = @(Get-PckitActions -Directory $dataDir)
             Out-Msg @{ t = 'step'; key = 'tweaks'; text = 'Текущие настройки Windows' }
             $rows = Get-ActionRows $actions $hw -Progress
             $j = Read-PckitJournal
-            Out-Msg @{ t = 'result'; hw = (Get-HwPayload $hw); actions = $rows; tipsFixed = $tipsFixed; undoCount = (Get-PckitJournalCount -Journal $j); myths = @($actions | Where-Object { $_.myth } | ForEach-Object { [pscustomobject]@{ title = [string]$_.title; what = [string]$_.what; effect = [string]$_.effect } }) }
+            Out-Msg @{ t = 'result'; hw = (Get-HwPayload $hw); actions = $rows; legacy = (Test-PckitLegacyChanges); undoCount = (Get-PckitJournalCount -Journal $j); myths = @($actions | Where-Object { $_.myth } | ForEach-Object { [pscustomobject]@{ title = [string]$_.title; what = [string]$_.what; effect = [string]$_.effect } }) }
         }
         'state' {
             $hw = Get-PckitHardwareProfile
@@ -226,28 +236,42 @@ try {
             Out-Msg @{ t = 'result'; ok = $r.Ok; failed = $r.Failed; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
         }
         'clean-list' {
-            $targets = @(Get-PckitCleanTargets | Where-Object { $_.Kind -notin 'info', 'dism' })
+            $targets = @(Get-PckitCleanTargets | Where-Object { $_.Kind -notin 'info', 'dism' -or $_.Id -in 'temp.windows','temp.user' })
             $rows = New-Object System.Collections.ArrayList
             $i = 0
             foreach ($t in $targets) {
                 $i++
                 Out-Msg @{ t = 'progress'; i = $i; n = $targets.Count; text = [string]$t.Title }
                 $s = Get-PckitCleanSize -Target $t
-                [void]$rows.Add([pscustomobject]@{ id = [string]$t.Id; group = [string]$t.Group; title = [string]$t.Title; what = [string]$t.What; risk = [string]$t.Risk; note = [string]$t.Note; sizeMb = [math]::Round([double]$s.SizeMb, 1) })
+                [void]$rows.Add([pscustomobject]@{ id = [string]$t.Id; group = [string]$t.Group; title = [string]$t.Title; what = [string]$t.What; risk = [string]$t.Risk; note = [string]$t.Note
+                    sizeMb = [math]::Round([double]$s.SizeMb, 1); count = [int]$s.Files
+                    where = [string]$s.Where; token = [string]$s.Token
+                    readOnly = [bool]($t.Kind -eq 'info' -or $s.SizeMb -lt 0)
+                    suggested = [bool]($t.Risk -eq 'low' -and ($t.Group -eq 'Браузеры' -or $t.Id -in 'steam.web','epic.cache','battlenet.cache'))
+                 })
             }
             Out-Msg @{ t = 'result'; items = $rows.ToArray() }
         }
         'clean' {
-            $want = Get-IdList
-            $sel = @(Get-PckitCleanTargets | Where-Object { $want -contains $_.Id })
+            # Только идентификаторы из каталога. Путь, маска и имя драйвера никогда не берутся из окна.
+            $tokens = @{}
+            foreach ($choice in @(Get-IdList)) {
+                if ($choice -notmatch '^([^:]+):([0-9a-f]{64}(?:-\d{18})?)$' -or $tokens.ContainsKey($matches[1])) {
+                    throw 'Список очистки не подтверждён. Ничего не удалено. Проверьте список снова.'
+                }
+                $tokens[$matches[1]] = $matches[2]
+            }
+            $sel = @(Get-PckitCleanTargets | Where-Object { $tokens.ContainsKey($_.Id) -and $_.Kind -in 'dir','files','recycle','drivers' })
+            if (-not $sel.Count -or $sel.Count -ne $tokens.Count) { throw 'Список изменился. Ничего не удалено. Проверьте список снова.' }
             $i = 0; $total = 0.0
             foreach ($t in $sel) {
                 $i++
                 Out-Msg @{ t = 'progress'; i = $i; n = $sel.Count; text = [string]$t.Title }
                 try {
-                    $r = @((Invoke-PckitClean -Targets @($t) -Run).Results)[0]
+                    $r = @((Invoke-PckitClean -Targets @($t) -Run -PreviewToken $tokens[$t.Id]).Results)[0]
                     if ($r.FreedMb -gt 0) { $total += $r.FreedMb }
-                    Out-Msg @{ t = 'item'; id = [string]$t.Id; ok = ($r.Status -ne 'fail'); msg = $(if ($r.Status -eq 'fail') { [string]$r.Message } else { ('освобождено {0} МБ' -f $r.FreedMb) }) }
+                    $message = if ($r.Status -eq 'fail') { $r.Message } else { ('Освобождено {0} МБ. {1}' -f $r.FreedMb, $r.Message).Trim() }
+                    Out-Msg @{ t = 'item'; id = [string]$t.Id; ok = ($r.Status -eq 'ok'); msg = [string]$message }
                 } catch { Out-Msg @{ t = 'item'; id = [string]$t.Id; ok = $false; msg = $_.Exception.Message } }
             }
             Out-Msg @{ t = 'result'; freedMb = [math]::Round($total, 1) }
@@ -278,7 +302,7 @@ try {
         }
         'health' {
             $rep = Get-PckitHealthReport
-            $rows = @($rep.Findings | ForEach-Object { [pscustomobject]@{ severity = [string]$_.Severity; title = [string]$_.Title; detail = [string]$_.Detail; hint = [string]$_.Hint; link = [string]$_.Link; fix = [string]$_.FixAction } })
+            $rows = @($rep.Findings | ForEach-Object { [pscustomobject]@{ outcome = [string]$_.Outcome; severity = [string]$_.Severity; title = [string]$_.Title; detail = [string]$_.Detail; hint = [string]$_.Hint; link = [string]$_.Link; fix = [string]$_.FixAction } })
             Out-Msg @{ t = 'result'; items = $rows }
         }
         'repair-system' {
@@ -337,6 +361,12 @@ try {
                 Out-Msg @{ t = 'item'; id = [string]$exe; name = [string]$exe; ok = [bool]$r.Ok; msg = [string]$r.Message }
             }
             Out-Msg @{ t = 'result'; ok = $ok; failed = $failed; undoCount = (Get-PckitJournalCount -Journal (Read-PckitJournal)) }
+        }
+        'steam-accounts' {
+            [void](Read-PckitJournal) # до предложения закрыть Steam
+            $accounts = @(Get-PckitSteamAccounts | ForEach-Object { [pscustomobject]@{ id = $_.Id; label = $_.Label } })
+            $selected = Get-PckitSteamUserDir
+            Out-Msg @{ t = 'result'; accounts = $accounts; selected = $(if ($selected) { Split-Path $selected -Leaf } else { '' }) }
         }
         'fps-status' {
             Out-Msg @{

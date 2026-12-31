@@ -206,6 +206,46 @@ namespace Pckit
 
         static T1 Named<T1>(T1 el, string name) where T1 : DependencyObject { AutomationProperties.SetName(el, name); return el; }
 
+        // Resolve the account before Steam exits, when ActiveUser is still available.
+        // Only the numeric id goes to the one operation that received consent.
+        async Task<string> ChooseSteamAccount()
+        {
+            try
+            {
+                var r = await Bridge.Run("steam-accounts", null, null);
+                var id = J.S(r, "selected");
+                var accounts = J.A(r, "accounts");
+                if (id.Length == 0 && accounts.Count > 1)
+                {
+                    var dialog = NewDialog(460);
+                    var panel = new StackPanel { Margin = new Thickness(22) };
+                    panel.Children.Add(T("Какой аккаунт Steam изменить?", 18, "Txt", FontWeights.SemiBold));
+                    panel.Children.Add(T("Выберите профиль для параметров запуска CS2. Выбор действует один раз.", 14, "Mut"));
+                    var choices = new StackPanel();
+                    foreach (var account in accounts)
+                    {
+                        var option = Btn(J.S(account, "label"));
+                        option.Margin = new Thickness(0, 8, 0, 0);
+                        option.Click += (s, e) => { id = J.S(account, "id"); dialog.DialogResult = true; };
+                        choices.Children.Add(option);
+                    }
+                    panel.Children.Add(new ScrollViewer { Content = choices, MaxHeight = Math.Min(280, SystemParameters.WorkArea.Height / 2), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+                    var cancel = Btn("Отмена");
+                    cancel.IsCancel = true;
+                    cancel.Margin = new Thickness(0, 16, 0, 0);
+                    cancel.HorizontalAlignment = HorizontalAlignment.Right;
+                    panel.Children.Add(cancel);
+                    dialog.Content = panel;
+                    if (dialog.ShowDialog() != true) return null;
+                }
+                if (System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[1-9][0-9]{0,9}\z"))
+                    return " -SteamAccount " + id;
+                Tell("Не найден профиль Steam", "Войдите в Steam и запустите CS2 хотя бы один раз. Пока ничего не меняли.");
+            }
+            catch (Exception ex) { Tell("Не удалось проверить профиль Steam", "Пока ничего не меняли. Откройте Steam и повторите.\n\n" + ex.Message); }
+            return null;
+        }
+
         /// Настройки с параметрами запуска CS2 требуют закрытого Steam. Спрашивает, закрывает, выполняет работу и запускает Steam снова.
         /// skip = пользователь решил обойтись без этих настроек; вернёт false, если продолжать не нужно.
         async Task<bool> WithSteamClosed(bool needed, Func<Task> work, Func<Task> skip, Overlay progress = null)
