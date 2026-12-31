@@ -170,6 +170,23 @@ namespace Pckit
             catch (Exception ex) { Log.Write("update-confirm", ex.Message); }
         }
 
+        /// Проверка ПК не удалась: выход после неё не считается обычным.
+        public static bool ScanFailed;
+
+        /// Программу закрыли или выключили ПК до конца первой проверки. Новая версия не виновата: оставляем её, следующий запуск проверит снова.
+        public static void ClosedEarly()
+        {
+            if (App.Dev || ScanFailed || !Pckit.Install.IsInstalledCopy) return;
+            try { if (File.Exists(CurrentTrial)) UpdateFiles.Record(CurrentTrial, "closed"); }
+            catch (Exception ex) { Log.Write("update-closed", ex.Message); }
+        }
+
+        static bool Unconfirmed(string marker)
+        {
+            try { return File.ReadAllText(marker) != "closed"; }
+            catch (FileNotFoundException) { return false; }
+        }
+
         public static bool SameOffer(Dictionary<string, object> a, Dictionary<string, object> b)
         {
             return a != null && b != null && J.S(a, "version") == J.S(b, "version") &&
@@ -289,7 +306,7 @@ namespace Pckit
                         for (int n = 0; n < 180 && File.Exists(marker); n++)
                         {
                             if (!child.WaitForExit(1000)) continue;
-                            if (File.Exists(marker)) Restore(version);
+                            if (Unconfirmed(marker)) Restore(version);
                             else restart = false;
                             return;
                         }
@@ -298,7 +315,7 @@ namespace Pckit
                 }
                 catch
                 {
-                    if (File.Exists(marker)) Restore(version);
+                    if (Unconfirmed(marker)) Restore(version);
                     throw;
                 }
             }

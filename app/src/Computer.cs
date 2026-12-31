@@ -142,7 +142,7 @@ namespace Pckit
                     MarkUseful();
                 }
                 catch (Exception ex) { head = "Ошибка: Очистка прервалась, часть файлов могла удалиться. " + ex.Message; }
-                ov.Done(head, lines, "Занятые файлы пропускаются. Если список изменился, проверьте эту категорию снова.");
+                ov.Done(head, lines, "Занятые файлы и те, что появились после просмотра, остаются на месте.");
                 cleanItems = null;
                 ShowClean();
             };

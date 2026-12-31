@@ -32,7 +32,7 @@ function New-Build { param([string]$Version)
     Edit-Once "$d\app\src\Core.cs" 'public static string PublicKey = "[^"]+"' "public static string PublicKey = `"$public`""
     # Точки аварийного завершения встраиваются только в одноразовый экземпляр.
     Edit-Once "$d\app\src\App.cs" 'Updater.BeginStartup\(\);' 'Updater.BeginStartup(); if (App.Version == "9.9.9" && Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "startup") Environment.Exit(72);'
-    Edit-Once "$d\app\src\App.cs" 'BeginUpdateSearch\(\);' 'BeginUpdateSearch(); if (Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "hang") await Task.Delay(300000);'
+    Edit-Once "$d\app\src\App.cs" 'BeginUpdateSearch\(\);' 'BeginUpdateSearch(); if (Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "hang" || (App.Version == "9.9.9" && Environment.GetEnvironmentVariable("NOLAGI_CRASH_TEST") == "hangnew")) await Task.Delay(300000);'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\app\build.ps1" 3>$null | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "сборка $Version не удалась" }
     return "$d\dist\Nolagi.exe" }
@@ -177,6 +177,19 @@ exit 1
     Check 'сервер всё ещё предлагает проблемный релиз' (Wait-For { Test-Served '/api/v1/update' })
     Start-Sleep 8
     Check 'проблемная версия повторно не загружается' (-not (Test-Served '/download/') -and (Get-Installed) -eq $current)
+
+    Write-Host '===== новую версию закрыли до конца первой проверки'
+    Reset-Install; Set-Offer $good
+    $env:NOLAGI_CRASH_TEST = 'hangnew'
+    try { Start-Process $inst '/tray' } finally { $env:NOLAGI_CRASH_TEST = $null }
+    Check 'новая версия запустилась и ещё проверяет ПК' (Wait-For { (Get-Installed) -eq '9.9.9' -and (Get-Content (Get-ChildItem (Split-Path $inst) -Filter '*.trial-*').FullName -Raw) -eq 'started' } 120)
+    Start-Sleep 3
+    $exit = [Threading.EventWaitHandle]::OpenExisting('Local\Nolagi.Exit'); [void]$exit.Set(); $exit.Dispose()
+    Check 'программа и помощник закрылись' (Wait-For { -not (Get-Process Nolagi, NolagiUpdate -ErrorAction SilentlyContinue) } 60)
+    Check 'новая версия осталась и не считается сбойной' ((Get-Installed) -eq '9.9.9' -and -not (Test-Path "$inst.failed-9.9.9")) (Get-Installed)
+    Start-Process $inst '/tray'
+    Check 'следующий запуск подтвердил её' (Wait-For { -not (Get-ChildItem (Split-Path $inst) -Filter '*.trial-*') } 120)
+    Check 'прежняя версия всё ещё в запасе' ((Get-Installed) -eq '9.9.9' -and (Get-FileHash "$inst.previous").Hash -eq $oldHash)
 
     Write-Host '===== автообновление выключено'
     Reset-Install

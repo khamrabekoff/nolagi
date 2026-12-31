@@ -14,6 +14,16 @@ namespace Pckit
         static extern void WTSFreeMemory(IntPtr data);
         [DllImport("user32.dll")]
         static extern IntPtr GetProcessWindowStation();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")]
+        static extern int GetWindowThreadProcessId(IntPtr window, out int process);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(int access, bool inherit, int process);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr handle);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool GetUserObjectInformation(IntPtr handle, int info, byte[] data, int bytes, out int required);
 
@@ -43,6 +53,34 @@ namespace Pckit
             catch { return ""; }
         }
 
+        // Owner of the desktop (Explorer) this process runs on. GetShellWindow only sees our own desktop, never another session.
+        public static string DesktopOwner()
+        {
+            int id = 0;
+            IntPtr shell = GetShellWindow(), process = IntPtr.Zero, token = IntPtr.Zero;
+            if (shell == IntPtr.Zero || GetWindowThreadProcessId(shell, out id) == 0 || id == 0) return "";
+            try
+            {
+                process = OpenProcess(0x1000, false, id); // PROCESS_QUERY_LIMITED_INFORMATION
+                if (process == IntPtr.Zero || !OpenProcessToken(process, 8, out token)) return ""; // TOKEN_QUERY
+                using (var user = new WindowsIdentity(token)) return user.User.Value;
+            }
+            catch { return ""; }
+            finally
+            {
+                if (token != IntPtr.Zero) CloseHandle(token);
+                if (process != IntPtr.Zero) CloseHandle(process);
+            }
+        }
+
+        // The account name decides. The desktop is asked only when Windows cannot turn the name into a SID
+        // (Microsoft account, renamed PC, domain out of reach). null means neither is known.
+        public static bool? Decide(string byName, string byDesktop, string me)
+        {
+            string owner = string.IsNullOrEmpty(byName) ? byDesktop : byName;
+            return string.IsNullOrEmpty(owner) ? (bool?)null : owner == me;
+        }
+
         // The terminal session is scoped to this process (including RDP). A console user or explorer
         // from another session is never evidence of this user's identity. Never trust USERNAME or TEMP.
         public static bool Allowed
@@ -53,17 +91,11 @@ namespace Pckit
                 {
                     int session;
                     using (var process = Process.GetCurrentProcess()) session = process.SessionId;
-                    string name = Wts(session, 5); // WTSUserName
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        string domain = Wts(session, 7); // WTSDomainName
-                        if (!string.IsNullOrEmpty(domain))
-                        {
-                            string owner = ResolveSid(domain + "\\" + name);
-                            if (owner.Length > 0) return owner == Sid;
-                        }
-                    }
-                    // Fallback for sessions where the domain is temporarily unavailable. UOI_USER_SID is
+                    string name = Wts(session, 5), domain = Wts(session, 7), owner = ""; // WTSUserName, WTSDomainName
+                    if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(domain)) owner = ResolveSid(domain + "\\" + name);
+                    bool? known = Decide(owner, owner.Length > 0 ? "" : DesktopOwner(), Sid);
+                    if (known.HasValue) return known.Value;
+                    // Last resort when there is neither a name nor a desktop. UOI_USER_SID is
                     // associated with the window station, independently of the token used for elevation.
                     byte[] data = new byte[SecurityIdentifier.MaxBinaryLength];
                     int size;

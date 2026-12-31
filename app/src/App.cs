@@ -139,6 +139,7 @@ namespace Pckit
             app.Resources = Theme(Settings.Load().Dark);
             app.Run(new MainWindow(tray));
             Recovery.Exited();
+            Updater.ClosedEarly();
             GC.KeepAlive(single);
         }
     }
@@ -270,6 +271,7 @@ namespace Pckit
                 catch (Exception ex) { problem = ex.Message; }
                 Telemetry.Error("scan", problem);
                 Telemetry.Send("start", null, new Dictionary<string, object> { { "ok", false }, { "reason", Telemetry.ScanReason(problem) } });
+                Updater.ScanFailed = true;
                 // Even a broken scanner must leave a way to receive its fix.
                 if (initialSearch != null) await Task.WhenAny(initialSearch, Task.Delay(10000));
                 if (reallyExit) return;

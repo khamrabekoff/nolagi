@@ -26,4 +26,13 @@ if (!(Test-PckitRestorableEntry $missing) -or (Test-PckitRestorableEntry $foreig
 $script:PckitConfirmLegacy = $false
 $nv = [IO.File]::ReadAllText("$root\engine\Nvidia.ps1")
 if (!$nv.Contains('-Expected $target') -or !$nv.Contains('Test-PckitVisibleEntry')) { throw 'Дедупликация NVIDIA смешивает пользователей' }
-Write-Host 'PASS  Владелец и подтверждение старых записей'
+Add-Type -TypeDefinition ([IO.File]::ReadAllText("$root\app\src\SessionOwner.cs", [Text.Encoding]::UTF8))
+$me = 'S-1-5-21-1-2-3-1001'; $else = 'S-1-5-21-1-2-3-1002'
+if ([Pckit.SessionOwner]::Decide($me, '', $me) -ne $true -or [Pckit.SessionOwner]::Decide($else, $me, $me) -ne $false) { throw 'Известное имя пользователя решает само' }
+# имя не превратилось в SID (учётная запись Microsoft, переименованный ПК): решает владелец рабочего стола
+if ([Pckit.SessionOwner]::Decide('', $me, $me) -ne $true -or [Pckit.SessionOwner]::Decide('', $else, $me) -ne $false) { throw 'Рабочий стол не подтвердил или не отклонил пользователя' }
+if ($null -ne [Pckit.SessionOwner]::Decide('', '', $me)) { throw 'Без данных нельзя считать пользователя подтверждённым' }
+$desktop = [Pckit.SessionOwner]::DesktopOwner()
+if ($desktop -and $desktop -ne [Pckit.SessionOwner]::Sid) { throw 'Рабочий стол принадлежит другому пользователю' }
+Write-Host "PASS  Владелец и подтверждение старых записей (рабочий стол: $(if ($desktop) { 'проверен' } else { 'нет в этом сеансе' }))"
+

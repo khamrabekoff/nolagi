@@ -69,14 +69,25 @@ foreach ($rootPath in @($link, (Join-Path $link 'nested'))) {
     }
 }
 $stale = [pscustomobject]@{ Id = 't.cache'; Kind = 'dir'; Paths = @($standard); Patterns = @() }
+Start-Sleep -Milliseconds 100
 $preview = Get-PckitCleanSize $stale
-Assert-CleanTest ($preview.Token.Length -eq 64) 'Получен отпечаток просмотра'
+Start-Sleep -Milliseconds 100
+Assert-CleanTest ($preview.Token -match '^[0-9a-f]{64}-\d{18}$') 'Получен отпечаток просмотра'
 $r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken ''
 Assert-CleanTest ($r.Results[0].Status -ne 'ok') 'Пустое подтверждение не принимается'
 $extra = Join-Path $standard 'extra'
 [IO.File]::WriteAllText($extra, 'added after review')
+$touched = @(Get-ChildItem -LiteralPath $standard -Recurse -File | Where-Object { $_.Name -like '*-edited' })[0].FullName
+[IO.File]::WriteAllText($touched, 'changed after review')
+$later = $preview.Token.Substring(0, 65) + [datetime]::UtcNow.AddMinutes(-1).Ticks
+$r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken $later
+Assert-CleanTest ($r.Results[0].Status -eq 'fail' -and [IO.File]::Exists($touched)) 'Время просмотра нельзя подменить'
+$moved = [pscustomobject]@{ Id = 't.cache'; Kind = 'dir'; Paths = @($custom); Patterns = @() }
+$r = Invoke-PckitClean -Targets @($moved) -Run -PreviewToken $preview.Token
+Assert-CleanTest ($r.Results[0].Status -eq 'fail' -and [IO.File]::Exists($protected)) 'Подтверждение одной папки не подходит другой'
 $r = Invoke-PckitClean -Targets @($stale) -Run -PreviewToken $preview.Token
-Assert-CleanTest ($r.Results[0].Status -ne 'ok' -and [IO.File]::Exists($extra)) 'Список изменился после просмотра'
+Assert-CleanTest ($r.Results[0].Status -eq 'ok' -and $r.Results[0].Deleted -gt 0) 'Новый файл в кэше не мешает удалить остальное'
+Assert-CleanTest ([IO.File]::Exists($extra) -and [IO.File]::Exists($touched)) 'Появившееся и изменённое после просмотра осталось'
 Assert-CleanTest ([IO.File]::Exists($protected) -and [IO.File]::Exists((Join-Path $inside 'x')) -and [IO.Directory]::Exists($link)) 'Ссылка, её цель и вложенные файлы должны остаться'
 
 # Проверяем весь путь от clean-list через ids.json до clean. Изолированный каталог
@@ -91,6 +102,7 @@ $env:NOLAGI_TEST_CACHE = Join-Path $testRoot 'cache'
 [void][IO.Directory]::CreateDirectory($env:NOLAGI_TEST_CACHE)
 $sample = Join-Path $env:NOLAGI_TEST_CACHE 'cache.bin'
 [IO.File]::WriteAllBytes($sample, [byte[]]::new(1MB))
+Start-Sleep -Milliseconds 100   # файл должен быть старше просмотра
 $fixture = @'
 function Read-PckitJournal { @{} }
 function Get-PckitCleanTargets {

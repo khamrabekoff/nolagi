@@ -93,6 +93,7 @@ try {
     $filesT = [pscustomobject]@{ Id = 't.files'; Title = 't'; What = 'w'; Paths = @((Join-Path $base 'Explorer')); Risk = 'low'; Admin = $false; Kind = 'files'; Note = ''; Patterns = @('thumbcache_*.db', 'iconcache_*.db'); Link = '' }
     $infoT = [pscustomobject]@{ Id = 't.info'; Title = 't'; What = 'w'; Paths = @((Join-Path $base 'Info')); Risk = 'medium'; Admin = $true; Kind = 'info'; Note = ''; Patterns = @(); Link = 'ms-settings:storagepolicies' }
 
+    Start-Sleep -Milliseconds 100   # подтверждается то, что было на диске до просмотра
     $sz = Get-PckitCleanSize -Target $filesT
     Check "files: размер считает только совпавшие (2 файла)" ($sz.Files -eq 2) ('Files=' + $sz.Files)
 
