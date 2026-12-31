@@ -335,7 +335,7 @@ try {
             # Только идентификаторы из каталога. Путь, маска и имя драйвера никогда не берутся из окна.
             $tokens = @{}
             foreach ($choice in @(Get-IdList)) {
-                if ($choice -notmatch '^([^:]+):([0-9a-f]{64})$' -or $tokens.ContainsKey($matches[1])) {
+                if ($choice -notmatch '^([^:]+):([0-9a-f]{64}(?:-\d{18})?)$' -or $tokens.ContainsKey($matches[1])) {
                     throw 'Список очистки не подтверждён. Ничего не удалено. Проверьте список снова.'
                 }
                 $tokens[$matches[1]] = $matches[2]
