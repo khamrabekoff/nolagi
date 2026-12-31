@@ -337,10 +337,20 @@ function Remove-PckitCleanDuplicates {
     return $out.ToArray()
 }
 
+# Когда человек видел список. Кэш открытого браузера меняется каждую минуту, поэтому для папок подтверждаются
+# место и время просмотра: всё, что появилось или изменилось позже, остаётся на диске.
+function Get-PckitPreviewTime {
+    param([string]$Token)
+    if ($Token -notmatch '^[0-9a-f]{64}-(\d{18})$') { return $null }
+    $time = [datetime]::new([long]$matches[1], [DateTimeKind]::Utc)
+    if ($time -gt [datetime]::UtcNow) { return $null }
+    return $time
+}
+
 function Get-PckitCleanSize {
     # Для подтверждения клиенту нужны только описание и отпечаток списка.
     # Сами имена файлов остаются в памяти этого процесса, а при удалении строятся заново.
-    param($Target, [switch]$ForRemoval)
+    param($Target, [switch]$ForRemoval, [string]$Confirmed)
     $temp = $Target.Id -in 'temp.user','temp.windows'
     $canDelete = $Target.Kind -in 'dir','files','drivers','recycle'
     # Подмена Kind у информационной записи не должна превратить произвольную папку в Temp.
@@ -352,7 +362,13 @@ function Get-PckitCleanSize {
     $items = [Collections.ArrayList]::new()
     $places = [Collections.Generic.List[string]]::new()
     $bytes = 0.0; $count = 0; $unknown = $false
-    $limit = [datetime]::UtcNow.AddHours(-24)
+    $byPlace = $Target.Kind -in 'dir','files'
+    $shown = [datetime]::UtcNow
+    if ($byPlace -and $Confirmed) {
+        $shown = Get-PckitPreviewTime $Confirmed
+        if ($null -eq $shown) { throw 'Сначала посмотрите список файлов. Ничего не удалено.' }
+    }
+    $limit = $shown.AddHours(-24)
     if ($Target.Kind -eq 'recycle') {
         $places.Add('Корзина текущего пользователя на всех дисках')
         try {
@@ -406,7 +422,7 @@ function Get-PckitCleanSize {
                         if ($canDelete) {
                             if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) { continue }
                             if ($temp -and ($item.CreationTimeUtc -ge $limit -or $item.LastWriteTimeUtc -ge $limit)) { continue }
-                            $stamp.Add(('{0}|{1}|{2}|{3}' -f $item.FullName, $item.Length, $item.CreationTimeUtc.Ticks, $item.LastWriteTimeUtc.Ticks))
+                            if ($item.CreationTimeUtc -ge $shown -or $item.LastWriteTimeUtc -ge $shown) { continue }
                             if ($ForRemoval) { [void]$items.Add($item) }
                         }
                         $bytes += $item.Length
@@ -421,10 +437,12 @@ function Get-PckitCleanSize {
     $token = ''
     if ($canDelete -and $count -and !$unknown) {
         $stamp.Sort([StringComparer]::Ordinal)
+        if ($byPlace) { $stamp.Add([string]$shown.Ticks) }
         $data = [string]$Target.Id + "`n" + $Target.Kind + "`n" + ($places -join "`n") + "`n" + ($stamp -join "`n")
         $hash = [Security.Cryptography.SHA256]::Create()
         try { $token = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($data))).Replace('-','') }
         finally { $hash.Dispose() }
+        if ($byPlace) { $token = $token.ToLowerInvariant() + '-' + $shown.Ticks }
     }
     [pscustomobject]@{
         SizeMb = if ($unknown) { -1 } else { [math]::Round($bytes / 1MB, 1) }
@@ -517,7 +535,7 @@ function Invoke-PckitClean {
                 if ($t.Kind -notin 'info', 'dism') {
                     $expected = if ($null -ne $PreviewMap) { $PreviewMap[$t.Id] } else { $PreviewToken }
                     if (-not $expected) { throw 'Сначала посмотрите список файлов. Ничего не удалено.' }
-                    $before = Get-PckitCleanSize -Target $t -ForRemoval
+                    $before = Get-PckitCleanSize -Target $t -ForRemoval -Confirmed $expected
                     if (-not $before.Token -or $expected -cne $before.Token) {
                         throw 'Список изменился. В этой категории ничего не удалено. Проверьте её снова.'
                     }

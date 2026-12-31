@@ -42,7 +42,7 @@ namespace Pckit
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 Left = -32000; Top = -32000;
             }
-            Application.Current.SessionEnding += (s, e) => { sessionEnding = true; reallyExit = true; };
+            Application.Current.SessionEnding += (s, e) => { sessionEnding = true; reallyExit = true; Updater.ClosedEarly(); };
             try
             {
                 var ev = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
